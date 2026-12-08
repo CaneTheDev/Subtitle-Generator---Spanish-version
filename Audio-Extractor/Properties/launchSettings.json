@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "AudioExtractor (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "AudioExtractor (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

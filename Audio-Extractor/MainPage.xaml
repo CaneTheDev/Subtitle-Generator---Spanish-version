@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="AudioExtractor.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:local="using:AudioExtractor"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <ScrollViewer>
+        <StackPanel Padding="24" Spacing="16" MaxWidth="800">
+            
+            <!-- Header -->
+            <StackPanel Spacing="8">
+                <TextBlock 
+                    Text="Audio Extractor for ASR" 
+                    Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock 
+                    Text="Extract audio from video files optimized for speech recognition (16 kHz Mono)"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <!-- File Selection -->
+            <StackPanel Spacing="12">
+                <TextBlock Text="1. Select Video File" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+                
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    
+                    <TextBox 
+                        x:Name="VideoFilePathTextBox"
+                        PlaceholderText="No file selected..."
+                        IsReadOnly="True"
+                        Grid.Column="0" />
+                    
+                    <Button 
+                        Content="Browse..."
+                        Click="BrowseButton_Click"
+                        Grid.Column="1" />
+                </Grid>
+
+                <!-- File Info -->
+                <InfoBar 
+                    x:Name="FileInfoBar"
+                    IsOpen="False"
+                    IsClosable="False"
+                    Severity="Informational" />
+            </StackPanel>
+
+            <!-- Audio Track Selection -->
+            <StackPanel x:Name="AudioTrackPanel" Spacing="12" Visibility="Collapsed">
+                <TextBlock Text="2. Select Audio Track" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+                
+                <ComboBox 
+                    x:Name="AudioTrackComboBox"
+                    HorizontalAlignment="Stretch"
+                    SelectionChanged="AudioTrackComboBox_SelectionChanged"
+                    PlaceholderText="Select an audio track..." />
+
+                <InfoBar 
+                    IsOpen="True"
+                    IsClosable="False"
+                    Severity="Warning"
+                    Title="Multi-Track Detected"
+                    Message="This video has multiple audio tracks. Make sure to select the correct language track (e.g., Spanish original vs English dub)." />
+            </StackPanel>
+
+            <!-- Format Selection -->
+            <StackPanel x:Name="FormatPanel" Spacing="12" Visibility="Collapsed">
+                <TextBlock Text="3. Select Output Format" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+                
+                <RadioButtons 
+                    x:Name="FormatRadioButtons"
+                    SelectionChanged="FormatRadioButtons_SelectionChanged"
+                    MaxColumns="1">
+                    <RadioButtons.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Spacing="4" Margin="0,8">
+                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                                <TextBlock 
+                                    Text="{Binding Description}" 
+                                    TextWrapping="Wrap"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </RadioButtons.ItemTemplate>
+                </RadioButtons>
+            </StackPanel>
+
+            <!-- Output Location -->
+            <StackPanel x:Name="OutputPanel" Spacing="12" Visibility="Collapsed">
+                <TextBlock Text="4. Output Location" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+                
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    
+                    <TextBox 
+                        x:Name="OutputFilePathTextBox"
+                        PlaceholderText="Output file path..."
+                        TextChanged="OutputFilePathTextBox_TextChanged"
+                        Grid.Column="0" />
+                    
+                    <Button 
+                        Content="Save As..."
+                        Click="SaveAsButton_Click"
+                        Grid.Column="1" />
+                </Grid>
+            </StackPanel>
+
+            <!-- Extract Button -->
+            <StackPanel x:Name="ExtractPanel" Spacing="12" Visibility="Collapsed">
+                <Button 
+                    x:Name="ExtractButton"
+                    Content="Extract Audio"
+                    Style="{StaticResource AccentButtonStyle}"
+                    HorizontalAlignment="Stretch"
+                    Click="ExtractButton_Click"
+                    IsEnabled="False" />
+                
+                <ProgressBar 
+                    x:Name="ExtractionProgressBar"
+                    IsIndeterminate="True"
+                    Visibility="Collapsed" />
+                
+                <ScrollViewer Height="150" Visibility="Collapsed" x:Name="ProgressScrollViewer">
+                    <TextBox 
+                        x:Name="ProgressTextBox"
+                        IsReadOnly="True"
+                        AcceptsReturn="True"
+                        TextWrapping="Wrap"
+                        Background="Transparent"
+                        BorderThickness="0" />
+                </ScrollViewer>
+            </StackPanel>
+
+            <!-- Result -->
+            <InfoBar 
+                x:Name="ResultInfoBar"
+                IsOpen="False"
+                IsClosable="True" />
+
+            <!-- FFmpeg Status -->
+            <InfoBar 
+                x:Name="FFmpegStatusBar"
+                IsOpen="False"
+                IsClosable="False"
+                Severity="Error"
+                Title="FFmpeg Not Found"
+                Message="FFmpeg is required for audio extraction. Please install FFmpeg and ensure it's in your system PATH." />
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>
