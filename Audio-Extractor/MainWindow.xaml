@@ -6,7 +6,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:local="using:AudioExtractor"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    Title="AudioExtractor"
+    Title="Media Toolkit"
     mc:Ignorable="d">
     <Window.SystemBackdrop>
         <MicaBackdrop />
@@ -18,17 +18,24 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <TitleBar x:Name="AppTitleBar" Title="AudioExtractor">
+        <TitleBar x:Name="AppTitleBar" Title="Media Toolkit">
             <TitleBar.IconSource>
                 <ImageIconSource ImageSource="Assets/AppIcon.ico" />
             </TitleBar.IconSource>
         </TitleBar>
 
-        <!--
-            The Frame hosts pages for your application content. Add your UI to
-            MainPage.xaml rather than here so you can use Page features such as
-            navigation events and the Loaded lifecycle.
-        -->
-        <Frame x:Name="RootFrame" Grid.Row="1" />
+        <NavigationView
+            x:Name="MainNav"
+            Grid.Row="1"
+            PaneDisplayMode="Top"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            SelectionChanged="MainNav_SelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Audio Extractor" Tag="audio" Icon="Audio" />
+                <NavigationViewItem Content="Video Optimizer" Tag="video" Icon="Video" />
+            </NavigationView.MenuItems>
+            <Frame x:Name="RootFrame" />
+        </NavigationView>
     </Grid>
 </Window>

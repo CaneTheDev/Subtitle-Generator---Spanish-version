@@ -1,4 +1,4 @@
-package source
+package readers
 
 import (
 	"fmt"
@@ -14,6 +14,12 @@ type SRTEntry struct {
 	Text      string
 }
 
+// SubtitleItem represents an ID-mapped entry for structured JSON translation
+type SubtitleItem struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
 // SRTReader handles reading and parsing SRT subtitle files
 type SRTReader struct {
 	timestampRegex *regexp.Regexp
@@ -22,7 +28,7 @@ type SRTReader struct {
 // NewSRTReader creates a new SRT file reader
 func NewSRTReader() *SRTReader {
 	return &SRTReader{
-		timestampRegex: regexp.MustCompile(`^\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}$`),
+		timestampRegex: regexp.MustCompile(`^\d{2}:\d{2}:\d{2},\d{3}\s*-->\s*\d{2}:\d{2}:\d{2},\d{3}`),
 	}
 }
 
@@ -32,24 +38,24 @@ func (r *SRTReader) Read(filepath string) ([]SRTEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file: %w", err)
 	}
-	
+
 	return r.Parse(string(content)), nil
 }
 
 // Parse parses SRT content into entries
 func (r *SRTReader) Parse(content string) []SRTEntry {
+	content = strings.TrimPrefix(content, "\ufeff") // Strip UTF-8 BOM if present
 	var entries []SRTEntry
 	lines := strings.Split(content, "\n")
 
 	var currentEntry SRTEntry
 	var textLines []string
-	state := "index" // states: index, timestamp, text
+	state := "index"
 
 	for _, line := range lines {
 		line = strings.TrimRight(line, "\r")
 
-		// Empty line indicates end of entry
-		if line == "" {
+		if strings.TrimSpace(line) == "" {
 			if currentEntry.Index != "" {
 				currentEntry.Text = strings.Join(textLines, "\n")
 				entries = append(entries, currentEntry)
@@ -62,14 +68,13 @@ func (r *SRTReader) Parse(content string) []SRTEntry {
 
 		switch state {
 		case "index":
-			currentEntry.Index = line
+			currentEntry.Index = strings.TrimSpace(line)
 			state = "timestamp"
 		case "timestamp":
-			if r.timestampRegex.MatchString(line) {
-				currentEntry.Timestamp = line
+			if r.timestampRegex.MatchString(strings.TrimSpace(line)) {
+				currentEntry.Timestamp = strings.TrimSpace(line)
 				state = "text"
 			} else {
-				// Not a valid timestamp, might be malformed - treat as text
 				textLines = append(textLines, line)
 			}
 		case "text":
@@ -77,7 +82,6 @@ func (r *SRTReader) Parse(content string) []SRTEntry {
 		}
 	}
 
-	// Don't forget the last entry if file doesn't end with blank line
 	if currentEntry.Index != "" {
 		currentEntry.Text = strings.Join(textLines, "\n")
 		entries = append(entries, currentEntry)
@@ -93,7 +97,7 @@ func (r *SRTReader) SplitIntoChunks(entries []SRTEntry, entriesPerChunk int) [][
 	}
 
 	var chunks [][]SRTEntry
-	
+
 	for i := 0; i < len(entries); i += entriesPerChunk {
 		end := i + entriesPerChunk
 		if end > len(entries) {
@@ -101,14 +105,28 @@ func (r *SRTReader) SplitIntoChunks(entries []SRTEntry, entriesPerChunk int) [][
 		}
 		chunks = append(chunks, entries[i:end])
 	}
-	
+
 	return chunks
+}
+
+// ToSubtitleItems converts entries into ID-tagged items for JSON translation
+func (r *SRTReader) ToSubtitleItems(entries []SRTEntry) []SubtitleItem {
+	var items []SubtitleItem
+	for _, entry := range entries {
+		if strings.TrimSpace(entry.Text) != "" {
+			items = append(items, SubtitleItem{
+				ID:   entry.Index,
+				Text: entry.Text,
+			})
+		}
+	}
+	return items
 }
 
 // Rebuild reconstructs an SRT file from entries
 func (r *SRTReader) Rebuild(entries []SRTEntry) string {
 	var result strings.Builder
-	
+
 	for i, entry := range entries {
 		result.WriteString(entry.Index)
 		result.WriteString("\n")
@@ -116,42 +134,11 @@ func (r *SRTReader) Rebuild(entries []SRTEntry) string {
 		result.WriteString("\n")
 		result.WriteString(entry.Text)
 		result.WriteString("\n")
-		
-		// Add blank line between entries (except after last entry)
+
 		if i < len(entries)-1 {
 			result.WriteString("\n")
 		}
 	}
-	
+
 	return result.String()
-}
-
-// ExtractTextForTranslation extracts just the text from entries for translation
-func (r *SRTReader) ExtractTextForTranslation(entries []SRTEntry) string {
-	var texts []string
-	for _, entry := range entries {
-		if entry.Text != "" {
-			texts = append(texts, entry.Text)
-		}
-	}
-	return strings.Join(texts, "\n---\n")
-}
-
-// ReplaceTranslatedText replaces the text in entries with translated versions
-func (r *SRTReader) ReplaceTranslatedText(entries []SRTEntry, translatedText string) []SRTEntry {
-	// Split by the separator we used
-	translatedParts := strings.Split(translatedText, "\n---\n")
-	
-	result := make([]SRTEntry, len(entries))
-	copy(result, entries)
-	
-	textIndex := 0
-	for i := range result {
-		if result[i].Text != "" && textIndex < len(translatedParts) {
-			result[i].Text = strings.TrimSpace(translatedParts[textIndex])
-			textIndex++
-		}
-	}
-	
-	return result
 }

@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Navigation;
 using AudioExtractor.Models;
 using AudioExtractor.Services;
 using Windows.Storage.Pickers;
@@ -16,12 +17,24 @@ public sealed partial class MainPage : Page
     private readonly FFmpegService _ffmpegService = new();
     private List<AudioTrackInfo> _audioTracks = new();
     private string? _selectedVideoPath;
+    private List<string> _selectedVideoPaths = new();
     private AudioFormat? _selectedFormat;
     private CancellationTokenSource? _cancellationTokenSource;
+    private bool _isBatchMode = false;
+
+    /// <summary>
+    /// Gets the base filename without extension, preserving the full name before the extension.
+    /// This ensures video.mp4 -> video, and video.part1.mp4 -> video.part1
+    /// </summary>
+    private static string GetBaseFileName(string filePath)
+    {
+        return Path.GetFileNameWithoutExtension(filePath);
+    }
 
     public MainPage()
     {
         InitializeComponent();
+        NavigationCacheMode = NavigationCacheMode.Required;
         Loaded += MainPage_Loaded;
     }
 
@@ -57,10 +70,45 @@ public sealed partial class MainPage : Page
         picker.FileTypeFilter.Add(".m4v");
         picker.FileTypeFilter.Add("*");
 
-        var file = await picker.PickSingleFileAsync();
-        if (file != null)
+        var files = await picker.PickMultipleFilesAsync();
+        if (files != null && files.Count > 0)
         {
-            await LoadVideoFileAsync(file.Path);
+            _selectedVideoPaths = files.Select(f => f.Path).ToList();
+            _isBatchMode = files.Count > 1;
+
+            if (_isBatchMode)
+            {
+                // Batch mode
+                VideoFilePathTextBox.Text = $"{files.Count} files selected";
+                await LoadBatchModeAsync();
+            }
+            else
+            {
+                // Single file mode
+                await LoadVideoFileAsync(files[0].Path);
+            }
+        }
+    }
+
+    private async Task LoadBatchModeAsync()
+    {
+        try
+        {
+            FileInfoBar.IsOpen = true;
+            FileInfoBar.Severity = InfoBarSeverity.Informational;
+            FileInfoBar.Message = $"Ready to process {_selectedVideoPaths.Count} video files in batch mode.";
+
+            // Hide audio track selection in batch mode
+            AudioTrackPanel.Visibility = Visibility.Collapsed;
+            
+            // Show format selection
+            ShowFormatSelection();
+        }
+        catch (Exception ex)
+        {
+            FileInfoBar.Severity = InfoBarSeverity.Error;
+            FileInfoBar.Message = $"Error: {ex.Message}";
+            HideAllPanels();
         }
     }
 
@@ -139,14 +187,33 @@ public sealed partial class MainPage : Page
 
     private void UpdateOutputPath()
     {
-        if (string.IsNullOrEmpty(_selectedVideoPath) || _selectedFormat == null)
+        if (_selectedFormat == null)
             return;
 
-        var directory = Path.GetDirectoryName(_selectedVideoPath) ?? "";
-        var fileNameWithoutExt = Path.GetFileNameWithoutExtension(_selectedVideoPath);
-        var outputPath = Path.Combine(directory, $"{fileNameWithoutExt}_audio{_selectedFormat.Extension}");
+        if (_isBatchMode)
+        {
+            // In batch mode, show the output directory
+            if (_selectedVideoPaths.Count > 0)
+            {
+                var directory = Path.GetDirectoryName(_selectedVideoPaths[0]) ?? "";
+                OutputFilePathTextBox.Text = $"Same location as source files ({directory})";
+                OutputFilePathTextBox.IsReadOnly = true;
+            }
+        }
+        else
+        {
+            // Single file mode
+            if (string.IsNullOrEmpty(_selectedVideoPath))
+                return;
 
-        OutputFilePathTextBox.Text = outputPath;
+            var directory = Path.GetDirectoryName(_selectedVideoPath) ?? "";
+            var fileNameWithoutExt = GetBaseFileName(_selectedVideoPath);
+            var outputPath = Path.Combine(directory, $"{fileNameWithoutExt}{_selectedFormat.Extension}");
+
+            OutputFilePathTextBox.Text = outputPath;
+            OutputFilePathTextBox.IsReadOnly = false;
+        }
+
         OutputPanel.Visibility = Visibility.Visible;
         ExtractPanel.Visibility = Visibility.Visible;
         UpdateExtractButtonState();
@@ -159,9 +226,16 @@ public sealed partial class MainPage : Page
 
     private void UpdateExtractButtonState()
     {
-        ExtractButton.IsEnabled = !string.IsNullOrWhiteSpace(OutputFilePathTextBox.Text) &&
-                                 _selectedFormat != null &&
-                                 !string.IsNullOrEmpty(_selectedVideoPath);
+        if (_isBatchMode)
+        {
+            ExtractButton.IsEnabled = _selectedFormat != null && _selectedVideoPaths.Count > 0;
+        }
+        else
+        {
+            ExtractButton.IsEnabled = !string.IsNullOrWhiteSpace(OutputFilePathTextBox.Text) &&
+                                     _selectedFormat != null &&
+                                     !string.IsNullOrEmpty(_selectedVideoPath);
+        }
     }
 
     private async void SaveAsButton_Click(object sender, RoutedEventArgs e)
@@ -180,7 +254,7 @@ public sealed partial class MainPage : Page
         
         if (!string.IsNullOrEmpty(_selectedVideoPath))
         {
-            picker.SuggestedFileName = Path.GetFileNameWithoutExtension(_selectedVideoPath) + "_audio";
+            picker.SuggestedFileName = GetBaseFileName(_selectedVideoPath);
         }
 
         var file = await picker.PickSaveFileAsync();
@@ -191,6 +265,157 @@ public sealed partial class MainPage : Page
     }
 
     private async void ExtractButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedFormat == null)
+            return;
+
+        if (_isBatchMode)
+        {
+            await ExtractBatchAsync();
+        }
+        else
+        {
+            await ExtractSingleAsync();
+        }
+    }
+
+    private async Task ExtractBatchAsync()
+    {
+        if (_selectedFormat == null || _selectedVideoPaths.Count == 0)
+            return;
+
+        try
+        {
+            // Prepare UI
+            ExtractButton.IsEnabled = false;
+            ExtractionProgressBar.Visibility = Visibility.Visible;
+            ProgressScrollViewer.Visibility = Visibility.Visible;
+            ProgressTextBox.Text = "";
+            ResultInfoBar.IsOpen = false;
+
+            // Create cancellation token
+            _cancellationTokenSource = new CancellationTokenSource();
+
+            var successCount = 0;
+            var failCount = 0;
+            var totalFiles = _selectedVideoPaths.Count;
+
+            // Create progress reporter
+            IProgress<string> progress = new Progress<string>(message =>
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    ProgressTextBox.Text += message + Environment.NewLine;
+                    
+                    // Auto-scroll to bottom
+                    var scrollViewer = FindScrollViewer(ProgressTextBox);
+                    scrollViewer?.ChangeView(null, scrollViewer.ScrollableHeight, null);
+                });
+            });
+
+            progress.Report($"=== Starting batch extraction of {totalFiles} files ===\n");
+
+            // Process each file
+            for (int i = 0; i < _selectedVideoPaths.Count; i++)
+            {
+                if (_cancellationTokenSource.Token.IsCancellationRequested)
+                    break;
+
+                var videoPath = _selectedVideoPaths[i];
+                var directory = Path.GetDirectoryName(videoPath) ?? "";
+                var fileNameWithoutExt = GetBaseFileName(videoPath);
+                var outputPath = Path.Combine(directory, $"{fileNameWithoutExt}{_selectedFormat.Extension}");
+
+                progress.Report($"\n[{i + 1}/{totalFiles}] Processing: {Path.GetFileName(videoPath)}");
+
+                try
+                {
+                    // Get first audio track (default track 0 for batch mode)
+                    var (success, message) = await _ffmpegService.ExtractAudioAsync(
+                        videoPath,
+                        outputPath,
+                        _selectedFormat,
+                        0, // Always use first audio track in batch mode
+                        progress,
+                        _cancellationTokenSource.Token);
+
+                    if (success)
+                    {
+                        successCount++;
+                        progress.Report($"✅ Success: {Path.GetFileName(outputPath)}");
+                    }
+                    else
+                    {
+                        failCount++;
+                        progress.Report($"❌ Failed: {message}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    failCount++;
+                    progress.Report($"❌ Error: {ex.Message}");
+                }
+            }
+
+            progress.Report($"\n=== Batch extraction complete ===");
+            progress.Report($"✅ Successful: {successCount}");
+            progress.Report($"❌ Failed: {failCount}");
+
+            // Show result
+            ResultInfoBar.IsOpen = true;
+            if (failCount == 0)
+            {
+                ResultInfoBar.Severity = InfoBarSeverity.Success;
+                ResultInfoBar.Title = "Batch Extraction Complete";
+                ResultInfoBar.Message = $"Successfully extracted audio from all {successCount} files!";
+            }
+            else if (successCount > 0)
+            {
+                ResultInfoBar.Severity = InfoBarSeverity.Warning;
+                ResultInfoBar.Title = "Batch Extraction Completed with Errors";
+                ResultInfoBar.Message = $"Extracted {successCount} files successfully, {failCount} failed.";
+            }
+            else
+            {
+                ResultInfoBar.Severity = InfoBarSeverity.Error;
+                ResultInfoBar.Title = "Batch Extraction Failed";
+                ResultInfoBar.Message = $"All {failCount} files failed to extract.";
+            }
+
+            if (successCount > 0)
+            {
+                // Offer to open folder
+                ResultInfoBar.ActionButton = new Button
+                {
+                    Content = "Open Folder"
+                };
+                ResultInfoBar.ActionButton.Click += (s, args) =>
+                {
+                    var directory = Path.GetDirectoryName(_selectedVideoPaths[0]);
+                    if (!string.IsNullOrEmpty(directory))
+                    {
+                        System.Diagnostics.Process.Start("explorer.exe", directory);
+                    }
+                };
+            }
+        }
+        catch (Exception ex)
+        {
+            ResultInfoBar.IsOpen = true;
+            ResultInfoBar.Severity = InfoBarSeverity.Error;
+            ResultInfoBar.Title = "Error";
+            ResultInfoBar.Message = ex.Message;
+        }
+        finally
+        {
+            ExtractButton.IsEnabled = true;
+            ExtractionProgressBar.Visibility = Visibility.Collapsed;
+            _cancellationTokenSource?.Dispose();
+            _cancellationTokenSource = null;
+        }
+    }
+
+    private async Task ExtractSingleAsync()
     {
         if (string.IsNullOrEmpty(_selectedVideoPath) || 
             _selectedFormat == null || 
@@ -217,7 +442,7 @@ public sealed partial class MainPage : Page
             _cancellationTokenSource = new CancellationTokenSource();
 
             // Create progress reporter
-            var progress = new Progress<string>(message =>
+            IProgress<string> progress = new Progress<string>(message =>
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {

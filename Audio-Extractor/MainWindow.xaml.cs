@@ -1,15 +1,8 @@
 using Microsoft.UI.Xaml;
-
-// To learn more about WinUI, the WinUI project structure,
-// and more about our project templates, see: http://aka.ms/winui-project-info.
+using Microsoft.UI.Xaml.Controls;
 
 namespace AudioExtractor;
 
-/// <summary>
-/// The application window. This hosts a Frame that displays pages. Add your
-/// UI and logic to MainPage.xaml / MainPage.xaml.cs instead of here so you
-/// can use Page features such as navigation events and the Loaded lifecycle.
-/// </summary>
 public sealed partial class MainWindow : Window
 {
     public MainWindow()
@@ -21,7 +14,23 @@ public sealed partial class MainWindow : Window
 
         AppWindow.SetIcon("Assets/AppIcon.ico");
 
-        // Navigate the root frame to the main page on startup.
-        RootFrame.Navigate(typeof(MainPage));
+        // Select the first tab (Audio Extractor) by default
+        MainNav.SelectedItem = MainNav.MenuItems[0];
+    }
+
+    private void MainNav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (args.SelectedItem is NavigationViewItem item)
+        {
+            switch (item.Tag?.ToString())
+            {
+                case "audio":
+                    RootFrame.Navigate(typeof(MainPage));
+                    break;
+                case "video":
+                    RootFrame.Navigate(typeof(VideoOptimizerPage));
+                    break;
+            }
+        }
     }
 }

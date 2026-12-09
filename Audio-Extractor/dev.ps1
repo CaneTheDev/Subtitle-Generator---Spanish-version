@@ -3,6 +3,18 @@
 
 $ErrorActionPreference = "Stop"
 
+# Kill any running instances first
+Write-Host "🛑 Checking for running instances..." -ForegroundColor Cyan
+$runningProcesses = Get-Process -Name "AudioExtractor" -ErrorAction SilentlyContinue
+if ($runningProcesses) {
+    Write-Host "   Stopping $($runningProcesses.Count) running instance(s)..." -ForegroundColor Yellow
+    $runningProcesses | Stop-Process -Force
+    Start-Sleep -Milliseconds 500
+    Write-Host "   ✓ Stopped" -ForegroundColor Green
+} else {
+    Write-Host "   No running instances found" -ForegroundColor Gray
+}
+
 Write-Host "🔨 Building Audio Extractor (unpackaged)..." -ForegroundColor Cyan
 
 # Use full path to dotnet

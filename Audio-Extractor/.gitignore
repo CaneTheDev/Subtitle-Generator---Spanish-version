@@ -52,3 +52,6 @@ _ReSharper*/
 # Generated files
 Generated\ Files/
 *_wpftmp.csproj
+
+# FFmpeg bundled binaries (too large for git - download with download-ffmpeg.ps1)
+ffmpeg/*.exe

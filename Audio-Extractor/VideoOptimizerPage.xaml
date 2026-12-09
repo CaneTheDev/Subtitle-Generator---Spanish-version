@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="AudioExtractor.VideoOptimizerPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <ScrollViewer>
+        <StackPanel Padding="24" Spacing="16" MaxWidth="820">
+            
+            <!-- Header -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="Batch Video Optimizer" Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock
+                    Text="Shrink large series episodes for universal playback across TVs &amp; browsers (skips already-optimized files automatically)"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- 1. Select Files or Folder -->
+            <StackPanel Spacing="10">
+                <TextBlock Text="1. Select Videos or Season Folder" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button Content="Add Video Files..." Click="AddFilesButton_Click" />
+                    <Button Content="Select Entire Folder..." Click="SelectFolderButton_Click" />
+                    <Button Content="Clear Queue" Click="ClearButton_Click" />
+                </StackPanel>
+                <InfoBar x:Name="QueueInfoBar" IsOpen="False" IsClosable="False" Severity="Informational" />
+            </StackPanel>
+
+            <!-- 2. Optimization Preset -->
+            <StackPanel Spacing="10">
+                <TextBlock Text="2. Compatibility &amp; Compression Preset" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+                <InfoBar x:Name="HardwareInfoBar" IsOpen="True" IsClosable="False" Severity="Informational" Message="Checking Intel Quick Sync hardware support..." />
+                <RadioButtons x:Name="PresetRadioButtons" MaxColumns="1" SelectionChanged="PresetRadioButtons_SelectionChanged">
+                    <RadioButtons.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Spacing="4" Margin="0,6">
+                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                                <TextBlock
+                                    Text="{Binding Description}"
+                                    TextWrapping="Wrap"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </RadioButtons.ItemTemplate>
+                </RadioButtons>
+                
+                <!-- 2b. Resource & Speed Allocation -->
+                <InfoBar IsOpen="True" IsClosable="False" Severity="Informational">
+                    <InfoBar.Message>
+                        [GPU] presets use Intel iGPU hardware (~24% CPU). [CPU] presets use software encoding (~90% CPU). Resource controls below apply to [CPU] presets only.
+                    </InfoBar.Message>
+                </InfoBar>
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="SpeedPresetCombo" Header="CPU Encode Speed" HorizontalAlignment="Stretch" Grid.Column="0" SelectedIndex="1">
+                        <ComboBoxItem Content="VeryFast (Fastest, slightly larger)" Tag="veryfast" />
+                        <ComboBoxItem Content="Fast (Great speed &amp; size)" Tag="fast" />
+                        <ComboBoxItem Content="Medium (Balanced)" Tag="medium" />
+                        <ComboBoxItem Content="Slow (Smallest file, slowest)" Tag="slow" />
+                    </ComboBox>
+                    <ComboBox x:Name="ThreadsCombo" Header="CPU Threads" HorizontalAlignment="Stretch" Grid.Column="1" SelectedIndex="0" />
+                    <ComboBox x:Name="PriorityCombo" Header="System Priority" HorizontalAlignment="Stretch" Grid.Column="2" SelectedIndex="0">
+                        <ComboBoxItem Content="Below Normal (Smooth PC)" Tag="BelowNormal" />
+                        <ComboBoxItem Content="Normal (Max Priority)" Tag="Normal" />
+                    </ComboBox>
+                </Grid>
+            </StackPanel>
+
+            <!-- 3. Output Folder -->
+            <StackPanel Spacing="10">
+                <TextBlock Text="3. Output Folder" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="OutputFolderTextBox" PlaceholderText="Select output folder..." Grid.Column="0" />
+                    <Button Content="Browse..." Click="BrowseOutputFolder_Click" Grid.Column="1" />
+                </Grid>
+            </StackPanel>
+
+            <!-- 4. Controls & Progress -->
+            <StackPanel Spacing="10">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button
+                        x:Name="StartButton"
+                        Content="Optimize Batch"
+                        Style="{StaticResource AccentButtonStyle}"
+                        HorizontalAlignment="Stretch"
+                        IsEnabled="False"
+                        Click="StartButton_Click"
+                        Grid.Column="0" />
+                    <Button
+                        x:Name="CancelButton"
+                        Content="Cancel"
+                        IsEnabled="False"
+                        Click="CancelButton_Click"
+                        Grid.Column="1" />
+                </Grid>
+                
+                <!-- Current File Progress -->
+                <StackPanel x:Name="CurrentFilePanel" Spacing="8" Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="CurrentFileText" FontWeight="SemiBold" Grid.Column="0" />
+                        <TextBlock x:Name="CurrentFilePercent" FontWeight="SemiBold" Grid.Column="1" />
+                    </Grid>
+                    <ProgressBar x:Name="FileProgressBar" Minimum="0" Maximum="100" Value="0" />
+                    <TextBlock x:Name="CurrentFileStatus" 
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" 
+                               Style="{StaticResource CaptionTextBlockStyle}" />
+                </StackPanel>
+                
+                <!-- Batch Summary -->
+                <StackPanel x:Name="BatchSummaryPanel" Spacing="4" Visibility="Collapsed">
+                    <TextBlock x:Name="BatchSummaryText" FontWeight="SemiBold" />
+                    <ProgressBar x:Name="BatchProgressBar" Minimum="0" Maximum="100" Value="0" />
+                </StackPanel>
+                
+                <!-- Log Output -->
+                <TextBox
+                    x:Name="LogTextBox"
+                    Height="180"
+                    IsReadOnly="True"
+                    AcceptsReturn="True"
+                    TextWrapping="Wrap"
+                    ScrollViewer.VerticalScrollBarVisibility="Auto" />
+            </StackPanel>
+            
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -7,9 +7,6 @@ namespace AudioExtractor.Services;
 
 public class FFmpegService
 {
-    private const string FFmpegExe = "ffmpeg";
-    private const string FFprobeExe = "ffprobe";
-
     public async Task<List<AudioTrackInfo>> GetAudioTracksAsync(string videoFilePath)
     {
         var tracks = new List<AudioTrackInfo>();
@@ -18,7 +15,7 @@ public class FFmpegService
         
         var startInfo = new ProcessStartInfo
         {
-            FileName = FFprobeExe,
+            FileName = FFmpegLocator.FFprobePath,
             Arguments = args,
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -102,7 +99,7 @@ public class FFmpegService
 
             var startInfo = new ProcessStartInfo
             {
-                FileName = FFmpegExe,
+                FileName = FFmpegLocator.FFmpegPath,
                 Arguments = args,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -116,21 +113,20 @@ public class FFmpegService
 
             var errorOutput = new StringBuilder();
 
-            // FFmpeg writes progress to stderr
+            // FFmpeg writes progress to stderr - non-blocking loop
             _ = Task.Run(async () =>
             {
-                while (!process.StandardError.EndOfStream && !cancellationToken.IsCancellationRequested)
+                while (true)
                 {
-                    var line = await process.StandardError.ReadLineAsync(cancellationToken);
-                    if (line != null)
+                    var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                    if (line == null) break;
+                    
+                    errorOutput.AppendLine(line);
+                    
+                    // Report progress updates
+                    if (line.Contains("time="))
                     {
-                        errorOutput.AppendLine(line);
-                        
-                        // Report progress updates
-                        if (line.Contains("time="))
-                        {
-                            progress.Report(line.Trim());
-                        }
+                        progress.Report(line.Trim());
                     }
                 }
             }, cancellationToken);
@@ -174,7 +170,7 @@ public class FFmpegService
         {
             var startInfo = new ProcessStartInfo
             {
-                FileName = FFmpegExe,
+                FileName = FFmpegLocator.FFmpegPath,
                 Arguments = "-version",
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
