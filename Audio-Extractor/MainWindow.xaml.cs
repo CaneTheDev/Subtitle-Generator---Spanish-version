@@ -30,6 +30,9 @@ public sealed partial class MainWindow : Window
                 case "video":
                     RootFrame.Navigate(typeof(VideoOptimizerPage));
                     break;
+                case "translator":
+                    RootFrame.Navigate(typeof(TranslatorPage));
+                    break;
             }
         }
     }

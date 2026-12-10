@@ -34,6 +34,7 @@
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Audio Extractor" Tag="audio" Icon="Audio" />
                 <NavigationViewItem Content="Video Optimizer" Tag="video" Icon="Video" />
+                <NavigationViewItem Content="Spanish to English" Tag="translator" Icon="Globe" />
             </NavigationView.MenuItems>
             <Frame x:Name="RootFrame" />
         </NavigationView>

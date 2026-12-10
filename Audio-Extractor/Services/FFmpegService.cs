@@ -7,57 +7,54 @@ namespace AudioExtractor.Services;
 
 public class FFmpegService
 {
-    public async Task<List<AudioTrackInfo>> GetAudioTracksAsync(string videoFilePath)
+    private static string FFmpegExe => FFmpegLocator.FFmpegPath;
+    private static string FFprobeExe => FFmpegLocator.FFprobePath;
+
+    public Task<List<AudioTrackInfo>> GetAudioTracksAsync(string videoFilePath)
     {
-        var tracks = new List<AudioTrackInfo>();
-
-        var args = $"-v quiet -print_format json -show_streams -select_streams a \"{videoFilePath}\"";
-        
-        var startInfo = new ProcessStartInfo
+        return Task.Run(async () =>
         {
-            FileName = FFmpegLocator.FFprobePath,
-            Arguments = args,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
+            var tracks = new List<AudioTrackInfo>();
+            var args = $"-v quiet -print_format json -show_streams -select_streams a \"{videoFilePath}\"";
 
-        using var process = Process.Start(startInfo);
-        if (process == null)
-            throw new Exception("Failed to start ffprobe");
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = FFprobeExe,
+                Arguments = args,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
 
-        var output = await process.StandardOutput.ReadToEndAsync();
-        await process.WaitForExitAsync();
+            using var process = Process.Start(startInfo)
+                ?? throw new Exception("Failed to start ffprobe");
 
-        if (process.ExitCode != 0)
-            throw new Exception("ffprobe failed to analyze video file");
+            var output = await process.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
+            await process.WaitForExitAsync().ConfigureAwait(false);
 
-        try
-        {
+            if (process.ExitCode != 0)
+                throw new Exception("ffprobe failed to analyze video file");
+
             using var doc = JsonDocument.Parse(output);
             var streams = doc.RootElement.GetProperty("streams");
 
             var index = 0;
             foreach (var stream in streams.EnumerateArray())
             {
-                var track = new AudioTrackInfo
-                {
-                    Index = index++
-                };
+                var track = new AudioTrackInfo { Index = index++ };
 
                 if (stream.TryGetProperty("codec_name", out var codec))
                     track.Codec = codec.GetString() ?? "unknown";
 
                 if (stream.TryGetProperty("channels", out var channels))
-                    track.Channels = channels.GetInt32() == 1 ? "Mono" : 
-                                   channels.GetInt32() == 2 ? "Stereo" : 
-                                   $"{channels.GetInt32()}ch";
+                    track.Channels = channels.GetInt32() == 1 ? "Mono" :
+                                     channels.GetInt32() == 2 ? "Stereo" :
+                                     $"{channels.GetInt32()}ch";
 
                 if (stream.TryGetProperty("sample_rate", out var sampleRate))
                     track.SampleRate = sampleRate.GetString() ?? "unknown";
 
-                // Check tags for language and title
                 if (stream.TryGetProperty("tags", out var tags))
                 {
                     if (tags.TryGetProperty("language", out var lang))
@@ -69,16 +66,12 @@ public class FFmpegService
 
                 tracks.Add(track);
             }
-        }
-        catch (Exception ex)
-        {
-            throw new Exception($"Failed to parse ffprobe output: {ex.Message}");
-        }
 
-        return tracks;
+            return tracks;
+        });
     }
 
-    public async Task<(bool success, string message)> ExtractAudioAsync(
+    public Task<(bool success, string message)> ExtractAudioAsync(
         string videoFilePath,
         string outputFilePath,
         AudioFormat format,
@@ -86,107 +79,134 @@ public class FFmpegService
         IProgress<string> progress,
         CancellationToken cancellationToken)
     {
-        try
+        return Task.Run(async () =>
         {
-            // Build ffmpeg command
-            var args = $"-nostdin -y -err_detect ignore_err -i \"{videoFilePath}\" " +
-                      $"-map 0:a:{audioTrackIndex} " +
-                      $"{format.FFmpegArgs} " +
-                      $"\"{outputFilePath}\"";
-
-            progress.Report($"Starting extraction: {format.Name} format");
-            progress.Report($"Command: ffmpeg {args}");
-
-            var startInfo = new ProcessStartInfo
+            Process? process = null;
+            try
             {
-                FileName = FFmpegLocator.FFmpegPath,
-                Arguments = args,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
+                // Preserve original accented filename inside UTF-8 container/stream metadata
+                var originalStem = Path.GetFileNameWithoutExtension(videoFilePath).Replace("\"", "\\\"");
 
-            using var process = Process.Start(startInfo);
-            if (process == null)
-                return (false, "Failed to start ffmpeg");
+                var args = $"-nostdin -y -err_detect ignore_err -i \"{videoFilePath}\" " +
+                           $"-map 0:a:{audioTrackIndex} " +
+                           $"{format.FFmpegArgs} " +
+                           $"-metadata title=\"{originalStem}\" " +
+                           $"-metadata:s:a:0 title=\"{originalStem}\" " +
+                           $"\"{outputFilePath}\"";
 
-            var errorOutput = new StringBuilder();
+                progress.Report($"Starting extraction: {format.Name} format");
+                progress.Report($"Command: ffmpeg {args}");
 
-            // FFmpeg writes progress to stderr - non-blocking loop
-            _ = Task.Run(async () =>
-            {
-                while (true)
+                var startInfo = new ProcessStartInfo
                 {
-                    var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-                    if (line == null) break;
-                    
-                    errorOutput.AppendLine(line);
-                    
-                    // Report progress updates
-                    if (line.Contains("time="))
+                    FileName = FFmpegExe,
+                    Arguments = args,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+
+                process = Process.Start(startInfo);
+                if (process == null)
+                    return (false, "Failed to start ffmpeg");
+
+                var errorOutput = new StringBuilder();
+
+                var stderrTask = Task.Run(async () =>
+                {
+                    while (true)
                     {
-                        progress.Report(line.Trim());
+                        var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                        if (line == null) break;
+
+                        errorOutput.AppendLine(line);
+                        if (line.Contains("time="))
+                        {
+                            progress.Report(line.Trim());
+                        }
                     }
+                }, CancellationToken.None);
+
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                await stderrTask.ConfigureAwait(false);
+
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    SafeDeleteFile(outputFilePath);
+                    return (false, "Extraction cancelled");
                 }
-            }, cancellationToken);
 
-            await process.WaitForExitAsync(cancellationToken);
+                if (process.ExitCode != 0)
+                {
+                    SafeDeleteFile(outputFilePath);
+                    return (false, $"FFmpeg failed with exit code {process.ExitCode}:\n{errorOutput}");
+                }
 
-            if (cancellationToken.IsCancellationRequested)
+                var fileSizeMB = new FileInfo(outputFilePath).Length / 1024.0 / 1024.0;
+                progress.Report($"✅ Extraction complete! File size: {fileSizeMB:F2} MB");
+                return (true, $"Successfully extracted to: {outputFilePath}");
+            }
+            catch (OperationCanceledException)
             {
-                try { process.Kill(); } catch { }
-                if (File.Exists(outputFilePath))
-                    File.Delete(outputFilePath);
+                try { if (process != null && !process.HasExited) { process.Kill(entireProcessTree: true); process.WaitForExit(1500); } } catch { }
+                SafeDeleteFile(outputFilePath);
                 return (false, "Extraction cancelled");
             }
-
-            if (process.ExitCode != 0)
+            catch (Exception ex)
             {
-                return (false, $"FFmpeg failed with exit code {process.ExitCode}:\n{errorOutput}");
+                return (false, $"Error: {ex.Message}");
             }
-
-            var fileInfo = new FileInfo(outputFilePath);
-            var fileSizeMB = fileInfo.Length / 1024.0 / 1024.0;
-            
-            progress.Report($"✅ Extraction complete! File size: {fileSizeMB:F2} MB");
-            return (true, $"Successfully extracted to: {outputFilePath}");
-        }
-        catch (OperationCanceledException)
-        {
-            if (File.Exists(outputFilePath))
-                File.Delete(outputFilePath);
-            return (false, "Extraction cancelled");
-        }
-        catch (Exception ex)
-        {
-            return (false, $"Error: {ex.Message}");
-        }
+            finally
+            {
+                process?.Dispose();
+            }
+        }, CancellationToken.None);
     }
 
-    public static async Task<bool> CheckFFmpegAvailableAsync()
+    public static Task<bool> CheckFFmpegAvailableAsync()
     {
-        try
+        return Task.Run(async () =>
         {
-            var startInfo = new ProcessStartInfo
+            try
             {
-                FileName = FFmpegLocator.FFmpegPath,
-                Arguments = "-version",
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                CreateNoWindow = true
-            };
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = FFmpegExe,
+                    Arguments = "-version",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
 
-            using var process = Process.Start(startInfo);
-            if (process == null)
+                using var process = Process.Start(startInfo);
+                if (process == null) return false;
+
+                await process.WaitForExitAsync().ConfigureAwait(false);
+                return process.ExitCode == 0;
+            }
+            catch
+            {
                 return false;
+            }
+        });
+    }
 
-            await process.WaitForExitAsync();
-            return process.ExitCode == 0;
-        }
-        catch
+    private static void SafeDeleteFile(string path)
+    {
+        for (int i = 0; i < 6; i++)
         {
-            return false;
+            try
+            {
+                if (!File.Exists(path)) return;
+                File.Delete(path);
+                return;
+            }
+            catch
+            {
+                Thread.Sleep(150);
+            }
         }
     }
 }

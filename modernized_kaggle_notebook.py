@@ -19,9 +19,10 @@ if gpu_count < 1:
     raise RuntimeError("No CUDA GPUs detected! Enable Settings > Accelerator > GPU T4 x2.")
 
  
-# CELL 2: High-Recall Spanish Audio → TV-Timed Spanish .srt + ZIP
-# ----------------------------------------------------------------
+# CELL 2: High-Recall Spanish Audio → Exact-Filename TV-Timed .srt + ZIP
+# ----------------------------------------------------------------------
 
+import av
 import re
 import gc
 import time
@@ -69,6 +70,25 @@ def find_audio_files(input_dir):
         p for p in root.rglob("*")
         if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS
     )
+
+def get_original_stem(audio_path: Path) -> str:
+    """Recover exact UTF-8 original filename (with accents) from Ogg/Opus metadata."""
+    try:
+        with av.open(str(audio_path)) as container:
+            sources = []
+            if container.streams.audio:
+                sources.append(container.streams.audio[0].metadata)
+            sources.append(container.metadata)
+
+            for meta in sources:
+                lowered = {k.lower(): v for k, v in meta.items()}
+                title = (lowered.get("title") or "").strip()
+                if title:
+                    return title.replace("/", "_").replace("\\", "_")
+    except Exception:
+        pass
+
+    return audio_path.stem
 
 def split_into_subtitle_cues(segments, max_chars=75, max_duration=5.5, pause_gap=0.45):
     cues = []
@@ -144,8 +164,10 @@ def transcribe_all():
         )
 
         for idx, audio_path in enumerate(audio_files, 1):
-            file_name = audio_path.stem
+            file_name = get_original_stem(audio_path)
             logger.info(f"\n[{idx}/{len(audio_files)}] Processing: {audio_path.name}")
+            if file_name != audio_path.stem:
+                logger.info(f"  ↳ Restored original UTF-8 title: {file_name}")
             t0 = time.time()
 
             try:

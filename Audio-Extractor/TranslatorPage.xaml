@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="AudioExtractor.TranslatorPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <ScrollViewer>
+        <StackPanel Padding="24" Spacing="16" MaxWidth="820">
+
+            <!-- Header -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="Spanish to English Translator" Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock
+                    Text="Translate Spanish .srt subtitles and .txt scripts to natural English using Gemini with automatic key rotation and model fallback"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- 1. Select Files or Folder -->
+            <StackPanel Spacing="10">
+                <TextBlock Text="1. Select Subtitle (.srt) or Script (.txt) Files" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button Content="Add .srt / .txt Files..." Click="AddFilesButton_Click" />
+                    <Button Content="Select Folder..." Click="SelectFolderButton_Click" />
+                    <Button Content="Clear Queue" Click="ClearQueueButton_Click" />
+                </StackPanel>
+                <InfoBar x:Name="QueueInfoBar" IsOpen="False" IsClosable="False" Severity="Informational" />
+            </StackPanel>
+
+            <!-- 2. Model & API Environment -->
+            <StackPanel Spacing="12">
+                <TextBlock Text="2. Model &amp; API Environment" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <ComboBox
+                        x:Name="DefaultModelCombo"
+                        Header="Default Model"
+                        IsEditable="True"
+                        HorizontalAlignment="Stretch"
+                        SelectionChanged="ModelCombo_SelectionChanged"
+                        LostFocus="ModelCombo_LostFocus"
+                        Grid.Column="0" />
+
+                    <ComboBox
+                        x:Name="FallbackModelCombo"
+                        Header="Fallback Model"
+                        IsEditable="True"
+                        HorizontalAlignment="Stretch"
+                        SelectionChanged="ModelCombo_SelectionChanged"
+                        LostFocus="ModelCombo_LostFocus"
+                        Grid.Column="1" />
+                </Grid>
+
+                <!-- Dynamic API Keys -->
+                <StackPanel Spacing="8">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Text="Gemini API Keys (rotates automatically on 429 / 503)"
+                            VerticalAlignment="Center"
+                            FontWeight="SemiBold"
+                            Grid.Column="0" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" Grid.Column="1">
+                            <Button Content="Import .env..." Click="ImportEnvButton_Click" />
+                            <Button Content="+ Add API Key" Style="{StaticResource AccentButtonStyle}" Click="AddApiKeyButton_Click" />
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel x:Name="ApiKeysPanel" Spacing="8" />
+
+                    <InfoBar
+                        x:Name="KeyStatusInfoBar"
+                        IsOpen="True"
+                        IsClosable="False"
+                        Severity="Informational"
+                        Message="Keys are stored locally in your user profile and never hardcoded. Add multiple keys from different Google Cloud projects for higher rate limits." />
+                </StackPanel>
+
+                <!-- Advanced Chunk / Retry Settings -->
+                <Expander Header="Advanced Chunk &amp; Retry Settings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <Grid ColumnSpacing="12" RowSpacing="12" Padding="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <NumberBox
+                            x:Name="EntriesPerChunkBox"
+                            Header="SRT Entries / Chunk"
+                            Value="80"
+                            Minimum="5"
+                            Maximum="300"
+                            SpinButtonPlacementMode="Inline"
+                            ValueChanged="AdvancedSetting_ValueChanged"
+                            Grid.Row="0"
+                            Grid.Column="0" />
+
+                        <NumberBox
+                            x:Name="SentencesPerChunkBox"
+                            Header="TXT Sentences / Chunk"
+                            Value="100"
+                            Minimum="10"
+                            Maximum="500"
+                            SpinButtonPlacementMode="Inline"
+                            ValueChanged="AdvancedSetting_ValueChanged"
+                            Grid.Row="0"
+                            Grid.Column="1" />
+
+                        <NumberBox
+                            x:Name="MaxRetriesBox"
+                            Header="Max Retries"
+                            Value="4"
+                            Minimum="1"
+                            Maximum="20"
+                            SpinButtonPlacementMode="Inline"
+                            ValueChanged="AdvancedSetting_ValueChanged"
+                            Grid.Row="0"
+                            Grid.Column="2" />
+
+                        <NumberBox
+                            x:Name="RetryDelayBox"
+                            Header="Retry Delay (sec)"
+                            Value="5"
+                            Minimum="1"
+                            Maximum="120"
+                            SpinButtonPlacementMode="Inline"
+                            ValueChanged="AdvancedSetting_ValueChanged"
+                            Grid.Row="1"
+                            Grid.Column="0" />
+
+                        <NumberBox
+                            x:Name="TimeoutBox"
+                            Header="Timeout (sec)"
+                            Value="180"
+                            Minimum="15"
+                            Maximum="600"
+                            SpinButtonPlacementMode="Inline"
+                            ValueChanged="AdvancedSetting_ValueChanged"
+                            Grid.Row="1"
+                            Grid.Column="1" />
+                    </Grid>
+                </Expander>
+            </StackPanel>
+
+            <!-- 3. Output Folder -->
+            <StackPanel Spacing="10">
+                <TextBlock Text="3. Output Folder" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox
+                        x:Name="OutputFolderTextBox"
+                        PlaceholderText="Select output folder..."
+                        TextChanged="OutputFolderTextBox_TextChanged"
+                        Grid.Column="0" />
+                    <Button Content="Browse..." Click="BrowseOutputFolder_Click" Grid.Column="1" />
+                </Grid>
+            </StackPanel>
+
+            <!-- 4. Controls & Progress -->
+            <StackPanel Spacing="10">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button
+                        x:Name="TranslateButton"
+                        Content="Translate Files"
+                        Style="{StaticResource AccentButtonStyle}"
+                        HorizontalAlignment="Stretch"
+                        IsEnabled="False"
+                        Click="TranslateButton_Click"
+                        Grid.Column="0" />
+                    <Button
+                        x:Name="CancelButton"
+                        Content="Cancel"
+                        IsEnabled="False"
+                        Click="CancelButton_Click"
+                        Grid.Column="1" />
+                </Grid>
+
+                <!-- Current File Progress -->
+                <StackPanel x:Name="CurrentFilePanel" Spacing="6" Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="CurrentFileText" FontWeight="SemiBold" Grid.Column="0" />
+                        <TextBlock x:Name="CurrentFilePercent" FontWeight="SemiBold" Grid.Column="1" />
+                    </Grid>
+                    <ProgressBar x:Name="FileProgressBar" Minimum="0" Maximum="100" Value="0" />
+                </StackPanel>
+
+                <!-- Batch Summary -->
+                <StackPanel x:Name="BatchSummaryPanel" Spacing="4" Visibility="Collapsed">
+                    <TextBlock x:Name="BatchSummaryText" FontWeight="SemiBold" />
+                    <ProgressBar x:Name="BatchProgressBar" Minimum="0" Maximum="100" Value="0" />
+                </StackPanel>
+
+                <!-- Log Output -->
+                <TextBox
+                    x:Name="LogTextBox"
+                    Height="200"
+                    IsReadOnly="True"
+                    AcceptsReturn="True"
+                    TextWrapping="Wrap"
+                    ScrollViewer.VerticalScrollBarVisibility="Auto" />
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

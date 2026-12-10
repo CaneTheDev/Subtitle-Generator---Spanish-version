@@ -77,10 +77,8 @@ func processFile(inputPath string, cfg *config.Config, srtTrans *translator.SRTT
 		return err
 	}
 
-	// Write output file with "_en" suffix before extension
-	ext := filepath.Ext(inputPath)
-	nameWithoutExt := strings.TrimSuffix(filename, ext)
-	outputFilename := nameWithoutExt + "_en" + ext
+	// Keep exact filename - output goes to separate ./output/ folder
+	outputFilename := filename
 	outputPath := filepath.Join(cfg.OutputDir, outputFilename)
 
 	if err := os.WriteFile(outputPath, []byte(translatedContent), 0644); err != nil {
