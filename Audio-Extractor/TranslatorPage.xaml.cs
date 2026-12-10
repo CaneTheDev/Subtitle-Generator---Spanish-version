@@ -37,8 +37,10 @@ public sealed partial class TranslatorPage : Page
         {
             _settings = TranslatorSettingsService.Load();
 
-            PopulateModelCombo(DefaultModelCombo, _settings.DefaultModel);
-            PopulateModelCombo(FallbackModelCombo, _settings.FallbackModel);
+            PopulateModelCombo(Model1Combo, _settings.Model1);
+            PopulateModelCombo(Model2Combo, _settings.Model2);
+            PopulateModelCombo(Model3Combo, _settings.Model3);
+            PopulateModelCombo(Model4Combo, _settings.Model4);
 
             EntriesPerChunkBox.Value = _settings.EntriesPerChunk;
             SentencesPerChunkBox.Value = _settings.SentencesPerChunk;
@@ -197,13 +199,15 @@ public sealed partial class TranslatorPage : Page
         if (_suppressSave || !_initialized) return;
 
         _settings.ApiKeys = GetNonEmptyApiKeys();
-        _settings.DefaultModel = GetComboText(DefaultModelCombo, "gemini-3.5-flash-lite");
-        _settings.FallbackModel = GetComboText(FallbackModelCombo, "gemini-3.1-flash-lite");
+        _settings.Model1 = GetComboText(Model1Combo, "gemini-3.5-flash-lite");
+        _settings.Model2 = GetComboText(Model2Combo, "gemini-3.6-flash");
+        _settings.Model3 = GetComboText(Model3Combo, "gemini-3.5-flash");
+        _settings.Model4 = GetComboText(Model4Combo, "");
         _settings.EntriesPerChunk = double.IsNaN(EntriesPerChunkBox.Value) ? 80 : (int)EntriesPerChunkBox.Value;
         _settings.SentencesPerChunk = double.IsNaN(SentencesPerChunkBox.Value) ? 100 : (int)SentencesPerChunkBox.Value;
         _settings.MaxRetries = double.IsNaN(MaxRetriesBox.Value) ? 4 : (int)MaxRetriesBox.Value;
-        _settings.RetryDelaySeconds = double.IsNaN(RetryDelayBox.Value) ? 5 : (int)RetryDelayBox.Value;
-        _settings.TimeoutSeconds = double.IsNaN(TimeoutBox.Value) ? 180 : (int)TimeoutBox.Value;
+        _settings.RetryDelaySeconds = double.IsNaN(RetryDelayBox.Value) ? 3 : (int)RetryDelayBox.Value;
+        _settings.TimeoutSeconds = double.IsNaN(TimeoutBox.Value) ? 60 : (int)TimeoutBox.Value;
         _settings.LastOutputFolder = OutputFolderTextBox.Text.Trim();
 
         TranslatorSettingsService.Save(_settings);
@@ -257,10 +261,10 @@ public sealed partial class TranslatorPage : Page
                 }
 
                 if (!string.IsNullOrWhiteSpace(defaultModel))
-                    PopulateModelCombo(DefaultModelCombo, defaultModel);
+                    PopulateModelCombo(Model1Combo, defaultModel);
 
                 if (!string.IsNullOrWhiteSpace(fallbackModel))
-                    PopulateModelCombo(FallbackModelCombo, fallbackModel);
+                    PopulateModelCombo(Model2Combo, fallbackModel);
 
                 if (intSettings.TryGetValue("ENTRIES_PER_CHUNK", out int epc))
                     EntriesPerChunkBox.Value = epc;
@@ -413,13 +417,31 @@ public sealed partial class TranslatorPage : Page
         string outputDir = OutputFolderTextBox.Text.Trim();
         Directory.CreateDirectory(outputDir);
 
-        string defaultModel = GetComboText(DefaultModelCombo, "gemini-3.5-flash-lite");
-        string fallbackModel = GetComboText(FallbackModelCombo, "gemini-3.1-flash-lite");
+        // Build comma-separated model chain from user's four selections
+        var modelChain = new List<string>();
+        foreach (var combo in new[] { Model1Combo, Model2Combo, Model3Combo, Model4Combo })
+        {
+            var model = GetComboText(combo, string.Empty);
+            if (!string.IsNullOrWhiteSpace(model) && !modelChain.Contains(model, StringComparer.OrdinalIgnoreCase))
+            {
+                modelChain.Add(model);
+            }
+        }
+
+        if (modelChain.Count == 0)
+        {
+            AppendLog("Error: At least one model must be specified.");
+            return;
+        }
+
+        string primaryModels = string.Join(",", modelChain.Take(2)); // First two as primary chain
+        string fallbackModels = modelChain.Count > 2 ? string.Join(",", modelChain.Skip(2)) : string.Empty; // Remaining as fallback
+
         int entriesPerChunk = double.IsNaN(EntriesPerChunkBox.Value) ? 80 : (int)EntriesPerChunkBox.Value;
         int sentencesPerChunk = double.IsNaN(SentencesPerChunkBox.Value) ? 100 : (int)SentencesPerChunkBox.Value;
         int maxRetries = double.IsNaN(MaxRetriesBox.Value) ? 4 : (int)MaxRetriesBox.Value;
-        int retryDelaySec = double.IsNaN(RetryDelayBox.Value) ? 5 : (int)RetryDelayBox.Value;
-        int timeoutSec = double.IsNaN(TimeoutBox.Value) ? 180 : (int)TimeoutBox.Value;
+        int retryDelaySec = double.IsNaN(RetryDelayBox.Value) ? 3 : (int)RetryDelayBox.Value;
+        int timeoutSec = double.IsNaN(TimeoutBox.Value) ? 60 : (int)TimeoutBox.Value;
 
         SaveSettings();
 
@@ -438,15 +460,19 @@ public sealed partial class TranslatorPage : Page
             CurrentFilePercent.Text = $"{pct:F0}%";
         });
 
+        int total = _queuedFiles.Count;
+        int successful = 0;
+        int failed = 0;
+
         try
         {
-            AppendLog($"Using model: {defaultModel} (fallback: {fallbackModel})");
+            AppendLog($"Using models: {string.Join(" → ", modelChain)}");
             AppendLog($"Loaded {apiKeys.Count} API key(s) | {entriesPerChunk} SRT entries/chunk | {retryDelaySec}s retry delay | {timeoutSec}s timeout");
 
             var client = new GeminiTranslatorClient(
                 apiKeys,
-                defaultModel,
-                fallbackModel,
+                primaryModels, // First two models
+                fallbackModels, // Remaining models
                 maxRetries,
                 TimeSpan.FromSeconds(retryDelaySec),
                 TimeSpan.FromSeconds(timeoutSec));
@@ -455,10 +481,15 @@ public sealed partial class TranslatorPage : Page
             var txtTranslator = new TxtTranslator(client, sentencesPerChunk);
             var srtReader = new SrtReader();
 
-            int total = _queuedFiles.Count;
             int completed = 0;
 
             var batchSw = System.Diagnostics.Stopwatch.StartNew();
+
+            AppendLog($"");
+            AppendLog($"=== Starting Batch Translation ===");
+            AppendLog($"Total files in queue: {total}");
+            AppendLog($"Output directory: {outputDir}");
+            AppendLog($"");
 
             foreach (var inputPath in _queuedFiles)
             {
@@ -472,7 +503,9 @@ public sealed partial class TranslatorPage : Page
                 BatchSummaryText.Text = $"Translating file {completed + 1} of {total}...";
                 BatchProgressBar.Value = (completed / (double)total) * 100.0;
 
-                AppendLog($"Processing: {fileName}");
+                AppendLog($"");
+                AppendLog($"=== File {completed + 1}/{total}: {fileName} ===");
+                AppendLog($"  Input: {inputPath}");
 
                 var fileSw = System.Diagnostics.Stopwatch.StartNew();
 
@@ -484,28 +517,74 @@ public sealed partial class TranslatorPage : Page
                     if (fileName.EndsWith(".srt", StringComparison.OrdinalIgnoreCase))
                     {
                         var entries = srtReader.Parse(content);
+                        AppendLog($"  Loaded {entries.Count} subtitle entries");
+                        AppendLog($"  Starting translation...");
+                        
                         var translatedEntries = await srtTranslator.TranslateAsync(entries, logProgress, chunkProgress, _cts.Token);
+                        
+                        AppendLog($"  Translation complete! Rebuilding SRT format...");
                         translatedContent = srtReader.Rebuild(translatedEntries);
+                        AppendLog($"  SRT rebuilt: {translatedContent.Length:N0} characters");
                     }
                     else
                     {
+                        AppendLog($"  Starting TXT translation...");
                         translatedContent = await txtTranslator.TranslateAsync(content, logProgress, chunkProgress, _cts.Token);
+                        AppendLog($"  Translation complete: {translatedContent.Length:N0} characters");
                     }
 
+                    // Write output immediately after translation completes
                     string outputPath = Path.Combine(outputDir, fileName);
+                    AppendLog($"  Writing to: {outputPath}");
+                    
+                    // Ensure output directory exists
+                    Directory.CreateDirectory(outputDir);
+                    
                     await File.WriteAllTextAsync(outputPath, translatedContent, new UTF8Encoding(false), _cts.Token);
                     
+                    // Verify file was written
+                    if (File.Exists(outputPath))
+                    {
+                        var fileInfo = new FileInfo(outputPath);
+                        AppendLog($"  File written successfully: {fileInfo.Length:N0} bytes");
+                    }
+                    else
+                    {
+                        throw new IOException($"File write appeared to succeed but file not found: {outputPath}");
+                    }
+                    
                     fileSw.Stop();
-                    AppendLog($"✓ Translated in {fileSw.Elapsed.TotalSeconds:F1}s: {fileName} -> {outputPath}");
+                    successful++;
+                    
+                    // Reset progress to 100% on success
+                    FileProgressBar.Value = 100;
+                    CurrentFilePercent.Text = "100%";
+                    
+                    AppendLog($"✓ SUCCESS: Completed in {fileSw.Elapsed.TotalSeconds:F1}s");
+                    AppendLog($"  Output saved to: {outputPath}");
                 }
                 catch (OperationCanceledException)
                 {
+                    fileSw.Stop();
+                    AppendLog($"⚠ CANCELLED: Translation cancelled on {fileName}");
                     throw;
                 }
                 catch (Exception ex)
                 {
                     fileSw.Stop();
-                    AppendLog($"✗ Error processing {fileName}: {ex.Message}");
+                    failed++;
+                    
+                    // Reset progress to show failure
+                    FileProgressBar.Value = 0;
+                    CurrentFilePercent.Text = "FAILED";
+                    
+                    AppendLog($"✗ FAILED: {fileName} after {fileSw.Elapsed.TotalSeconds:F1}s");
+                    AppendLog($"  Error type: {ex.GetType().Name}");
+                    AppendLog($"  Error message: {ex.Message}");
+                    if (ex.InnerException != null)
+                    {
+                        AppendLog($"  Inner exception: {ex.InnerException.Message}");
+                    }
                 }
 
                 completed++;
@@ -518,18 +597,41 @@ public sealed partial class TranslatorPage : Page
                     : $"~{remaining.Seconds}s left";
 
                 BatchSummaryText.Text = completed < total
-                    ? $"Completed {completed}/{total} ({etaText})"
+                    ? $"Completed {completed}/{total} ({successful} ok, {failed} failed) — {etaText}"
                     : $"Completed {total} file(s) in {batchSw.Elapsed.TotalSeconds:F1}s";
             }
 
             batchSw.Stop();
-            BatchSummaryText.Text = $"Completed {completed} of {total} file(s) in {batchSw.Elapsed.TotalSeconds:F1}s";
-            AppendLog("Translation complete!");
+            
+            AppendLog($"");
+            AppendLog($"=== Batch Complete ===");
+            
+            if (failed > 0)
+            {
+                BatchSummaryText.Text = $"Completed with errors: {successful}/{total} succeeded, {failed} failed — {batchSw.Elapsed.TotalSeconds:F1}s total";
+                AppendLog($"❌ Translation finished with errors:");
+                AppendLog($"   ✓ Succeeded: {successful}");
+                AppendLog($"   ✗ Failed: {failed}");
+                AppendLog($"   Total time: {batchSw.Elapsed.TotalSeconds:F1}s");
+            }
+            else
+            {
+                BatchSummaryText.Text = $"All files completed successfully: {successful}/{total} — {batchSw.Elapsed.TotalSeconds:F1}s total";
+                AppendLog($"✅ Translation complete! All {successful} files succeeded.");
+                AppendLog($"   Total time: {batchSw.Elapsed.TotalSeconds:F1}s");
+                AppendLog($"   Output folder: {outputDir}");
+            }
         }
         catch (OperationCanceledException)
         {
-            BatchSummaryText.Text = "Translation cancelled";
-            AppendLog("Translation cancelled by user.");
+            int processed = successful + failed;
+            BatchSummaryText.Text = $"Cancelled: {successful} succeeded, {failed} failed of {processed} attempted";
+            AppendLog($"⚠ Translation cancelled by user. Processed {processed} of {total} files.");
+        }
+        catch (Exception ex)
+        {
+            BatchSummaryText.Text = $"Fatal error: {ex.Message}";
+            AppendLog($"❌ Fatal error: {ex.Message}");
         }
         finally
         {

@@ -21,20 +21,21 @@ public sealed class GeminiTranslatorClient
     };
 
     private readonly IReadOnlyList<string> _apiKeys;
-    private readonly string _model;
-    private readonly string _fallbackModel;
+    private readonly IReadOnlyList<string> _models;
     private readonly int _maxRetries;
     private readonly TimeSpan _retryDelay;
     private readonly TimeSpan _timeout;
     private readonly int[] _deadKeys; // 0 = active, 1 = disabled (401/403)
+    private readonly HashSet<string> _deadModelsByKey = new(); // Thread-safe: "keyIndex:modelName" for 404s
+    private readonly object _deadModelsLock = new();
     private int _roundRobinIndex = -1;
 
     public int KeyCount => _apiKeys.Count;
 
     public GeminiTranslatorClient(
         IReadOnlyList<string> apiKeys,
-        string model,
-        string fallbackModel,
+        string modelChain, // Now accepts comma-separated list: "gemini-3.5-flash-lite,gemini-2.0-flash-exp,gemini-1.5-flash-002"
+        string fallbackChain, // Additional fallbacks: "gemini-1.5-pro-002,gemini-hydrogen-lite"
         int maxRetries,
         TimeSpan retryDelay,
         TimeSpan timeout)
@@ -43,8 +44,31 @@ public sealed class GeminiTranslatorClient
             throw new ArgumentException("At least one API key is required.", nameof(apiKeys));
 
         _apiKeys = apiKeys;
-        _model = model;
-        _fallbackModel = fallbackModel;
+        
+        // Parse comma-separated model chains, filter out Gemma (incompatible with schema)
+        var allModels = new List<string>();
+        foreach (var chain in new[] { modelChain, fallbackChain })
+        {
+            if (string.IsNullOrWhiteSpace(chain)) continue;
+            
+            foreach (var model in chain.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var trimmed = model.Trim();
+                if (string.IsNullOrWhiteSpace(trimmed)) continue;
+                
+                // Block Gemma models - they reject systemInstruction and responseSchema
+                if (trimmed.Contains("gemma", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                    
+                if (!allModels.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                    allModels.Add(trimmed);
+            }
+        }
+        
+        if (allModels.Count == 0)
+            throw new ArgumentException("At least one valid Gemini model is required (Gemma is not supported).", nameof(modelChain));
+        
+        _models = allModels;
         _maxRetries = Math.Max(1, maxRetries);
         _retryDelay = retryDelay;
         _timeout = timeout;
@@ -58,13 +82,6 @@ public sealed class GeminiTranslatorClient
         CancellationToken ct = default,
         string? systemInstruction = null)
     {
-        var modelsToTry = new List<string> { _model };
-        if (!string.IsNullOrWhiteSpace(_fallbackModel) &&
-            !string.Equals(_fallbackModel, _model, StringComparison.Ordinal))
-        {
-            modelsToTry.Add(_fallbackModel);
-        }
-
         Exception? lastError = null;
         int numKeys = _apiKeys.Count;
 
@@ -74,7 +91,8 @@ public sealed class GeminiTranslatorClient
 
             if (round > 0)
             {
-                var waitTime = TimeSpan.FromTicks(_retryDelay.Ticks * round);
+                // Cap backoff at 5 seconds to avoid long waits
+                var waitTime = TimeSpan.FromSeconds(Math.Min(3 + round, 5));
                 log?.Report($"  All keys/models busy; cooling down {waitTime.TotalSeconds:F0}s before round {round + 1}/{_maxRetries}...");
                 await Task.Delay(waitTime, ct);
             }
@@ -83,8 +101,10 @@ public sealed class GeminiTranslatorClient
             int startKey = (Interlocked.Increment(ref _roundRobinIndex) & int.MaxValue) % numKeys;
             bool triedAnyKey = false;
 
-            foreach (var activeModel in modelsToTry)
+            // Try each model in the waterfall chain
+            foreach (var model in _models)
             {
+                // For each model, cycle through all API keys
                 for (int kOffset = 0; kOffset < numKeys; kOffset++)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -93,6 +113,14 @@ public sealed class GeminiTranslatorClient
                     if (Volatile.Read(ref _deadKeys[keyIdx]) != 0)
                         continue;
 
+                    // Check if this specific key+model combo is dead (404)
+                    string deadKey = $"{keyIdx}:{model}";
+                    lock (_deadModelsLock)
+                    {
+                        if (_deadModelsByKey.Contains(deadKey))
+                            continue;
+                    }
+
                     triedAnyKey = true;
                     string apiKey = _apiKeys[keyIdx];
                     string keyLabel = $"key {keyIdx + 1}/{numKeys}";
@@ -100,9 +128,9 @@ public sealed class GeminiTranslatorClient
 
                     try
                     {
-                        string result = await CallApiAsync(apiKey, activeModel, prompt, systemInstruction, expectJson, log, ct);
+                        string result = await CallApiAsync(apiKey, model, prompt, systemInstruction, expectJson, log, ct);
                         sw.Stop();
-                        log?.Report($"  ✓ Success with {keyLabel} using {activeModel} ({sw.Elapsed.TotalSeconds:F1}s)");
+                        log?.Report($"  ✓ Success with {keyLabel} using {model} ({sw.Elapsed.TotalSeconds:F1}s)");
                         return result;
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -113,41 +141,67 @@ public sealed class GeminiTranslatorClient
                     {
                         sw.Stop();
                         lastError = ex;
-                        log?.Report($"  ✗ Failed with {keyLabel} using {activeModel} ({sw.Elapsed.TotalSeconds:F1}s): {ex.Message}");
+                        log?.Report($"  ✗ Failed with {keyLabel} using {model} ({sw.Elapsed.TotalSeconds:F1}s): {ex.Message}");
 
-                        bool isAuthOrBilling =
+                        // 401/403 = Bad API key - disable this key globally
+                        bool isAuthError =
                             ex.Message.Contains("401", StringComparison.Ordinal) ||
                             ex.Message.Contains("403", StringComparison.Ordinal) ||
                             ex.Message.Contains("PERMISSION_DENIED", StringComparison.OrdinalIgnoreCase);
 
-                        if (isAuthOrBilling)
+                        if (isAuthError)
                         {
                             if (Interlocked.Exchange(ref _deadKeys[keyIdx], 1) == 0)
-                                log?.Report($"  ⚠ Disabled {keyLabel} for this run (401/403 permission error)");
-                            continue; // Immediately try next healthy key on the same model (0s wait)
+                                log?.Report($"  ⚠ Disabled {keyLabel} globally (401/403 auth error)");
+                            continue; // Try next key on same model immediately
                         }
 
+                        // 404 = Model not available FOR THIS SPECIFIC KEY (legacy access varies)
+                        bool is404 = ex.Message.Contains("404", StringComparison.Ordinal);
+                        
+                        if (is404)
+                        {
+                            lock (_deadModelsLock)
+                            {
+                                if (_deadModelsByKey.Add(deadKey))
+                                    log?.Report($"  ⚠ Blocklisted {model} for {keyLabel} only (404 not found)");
+                            }
+                            continue; // Try next key on same model immediately
+                        }
+
+                        // 429 = Rate limit - DO NOT BLOCKLIST, just try next key/model
                         bool isRateLimit = ex.Message.Contains("429", StringComparison.Ordinal) ||
                                            ex.Message.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase);
-                        bool isUnavailable = ex.Message.Contains("503", StringComparison.Ordinal) ||
-                                             ex.Message.Contains("UNAVAILABLE", StringComparison.OrdinalIgnoreCase);
+                        
+                        if (isRateLimit)
+                        {
+                            // If we have multiple keys, try the next key immediately on same model
+                            if (numKeys > 1 && kOffset + 1 < numKeys)
+                                continue;
+                            // Otherwise skip to next model (no delay)
+                            break;
+                        }
 
-                        if (isRateLimit && numKeys > 1)
-                            continue;
+                        // 503 = Temporary overload - skip to next model immediately (no delay, no blocklist)
+                        bool is503 = ex.Message.Contains("503", StringComparison.Ordinal) ||
+                                     ex.Message.Contains("UNAVAILABLE", StringComparison.OrdinalIgnoreCase);
+                        
+                        if (is503)
+                        {
+                            break; // Skip to next model in waterfall immediately
+                        }
 
-                        if (isUnavailable)
-                            break; // Switch to fallback model immediately (0s wait)
-
+                        // Any other error - rethrow
                         throw;
                     }
                 }
             }
 
             if (!triedAnyKey)
-                throw lastError ?? new InvalidOperationException("All configured API keys failed with 401/403 permission errors.");
+                throw lastError ?? new InvalidOperationException("All configured API keys failed with 401/403 auth errors.");
         }
 
-        throw lastError ?? new InvalidOperationException("Gemini API request failed with no details.");
+        throw lastError ?? new InvalidOperationException($"All models exhausted after {_maxRetries} retry rounds.");
     }
 
     private async Task<string> CallApiAsync(

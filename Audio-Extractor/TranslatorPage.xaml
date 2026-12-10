@@ -35,28 +35,54 @@
             <StackPanel Spacing="12">
                 <TextBlock Text="2. Model &amp; API Environment" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
 
-                <Grid ColumnSpacing="12">
+                <Grid ColumnSpacing="12" RowSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
                     <ComboBox
-                        x:Name="DefaultModelCombo"
-                        Header="Default Model"
+                        x:Name="Model1Combo"
+                        Header="Model 1 (Primary)"
                         IsEditable="True"
                         HorizontalAlignment="Stretch"
                         SelectionChanged="ModelCombo_SelectionChanged"
                         LostFocus="ModelCombo_LostFocus"
+                        Grid.Row="0"
                         Grid.Column="0" />
 
                     <ComboBox
-                        x:Name="FallbackModelCombo"
-                        Header="Fallback Model"
+                        x:Name="Model2Combo"
+                        Header="Model 2"
                         IsEditable="True"
                         HorizontalAlignment="Stretch"
                         SelectionChanged="ModelCombo_SelectionChanged"
                         LostFocus="ModelCombo_LostFocus"
+                        Grid.Row="0"
+                        Grid.Column="1" />
+
+                    <ComboBox
+                        x:Name="Model3Combo"
+                        Header="Model 3"
+                        IsEditable="True"
+                        HorizontalAlignment="Stretch"
+                        SelectionChanged="ModelCombo_SelectionChanged"
+                        LostFocus="ModelCombo_LostFocus"
+                        Grid.Row="1"
+                        Grid.Column="0" />
+
+                    <ComboBox
+                        x:Name="Model4Combo"
+                        Header="Model 4"
+                        IsEditable="True"
+                        HorizontalAlignment="Stretch"
+                        SelectionChanged="ModelCombo_SelectionChanged"
+                        LostFocus="ModelCombo_LostFocus"
+                        Grid.Row="1"
                         Grid.Column="1" />
                 </Grid>
 

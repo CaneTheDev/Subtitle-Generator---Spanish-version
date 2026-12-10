@@ -39,7 +39,7 @@ public sealed class SrtTranslator
 
         var reader = new SrtReader();
         var chunks = reader.SplitIntoChunks(entries, _entriesPerChunk);
-        int workers = Math.Clamp(_client.KeyCount, 1, 5);
+        int workers = Math.Clamp(_client.KeyCount, 1, 3); // Reduced from 5 to 3 to prevent cascade storms
 
         log?.Report($"Split into {chunks.Count} JSON chunk(s) ({_entriesPerChunk} entries/chunk, {workers} parallel worker(s))");
 
