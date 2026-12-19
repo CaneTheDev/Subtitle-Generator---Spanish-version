@@ -44,12 +44,14 @@
                         Grid.Column="1" />
                 </Grid>
 
-                <!-- File Info -->
-                <InfoBar 
-                    x:Name="FileInfoBar"
-                    IsOpen="False"
-                    IsClosable="False"
-                    Severity="Informational" />
+                <!-- File Info - Fixed height to prevent layout shift -->
+                <Grid MinHeight="52">
+                    <InfoBar 
+                        x:Name="FileInfoBar"
+                        IsOpen="False"
+                        IsClosable="False"
+                        Severity="Informational" />
+                </Grid>
             </StackPanel>
 
             <!-- Audio Track Selection -->
@@ -126,36 +128,77 @@
                     Click="ExtractButton_Click"
                     IsEnabled="False" />
                 
-                <ProgressBar 
-                    x:Name="ExtractionProgressBar"
-                    IsIndeterminate="True"
-                    Visibility="Collapsed" />
+                <!-- Progress Bar and Status - Fixed height to prevent layout shift -->
+                <StackPanel Spacing="8" x:Name="ProgressPanel" MinHeight="60">
+                    <ProgressBar 
+                        x:Name="ExtractionProgressBar"
+                        IsIndeterminate="True"
+                        Minimum="0"
+                        Maximum="100"
+                        Visibility="Collapsed"
+                        Height="4" />
+                    
+                    <TextBlock 
+                        x:Name="ProgressStatusText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        HorizontalAlignment="Left"
+                        MinHeight="20"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
                 
-                <ScrollViewer Height="150" Visibility="Collapsed" x:Name="ProgressScrollViewer">
-                    <TextBox 
-                        x:Name="ProgressTextBox"
-                        IsReadOnly="True"
-                        AcceptsReturn="True"
-                        TextWrapping="Wrap"
-                        Background="Transparent"
-                        BorderThickness="0" />
-                </ScrollViewer>
+                <!-- Log Output - Always reserve space -->
+                <StackPanel Spacing="4">
+                    <Grid>
+                        <TextBlock 
+                            Text="Process Log:" 
+                            FontWeight="SemiBold" 
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Visibility="{x:Bind ProgressScrollViewer.Visibility, Mode=OneWay}" />
+                    </Grid>
+                    <Border 
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        Height="200">
+                        <ScrollViewer 
+                            x:Name="ProgressScrollViewer" 
+                            Visibility="Collapsed"
+                            Padding="12">
+                            <TextBox 
+                                x:Name="ProgressTextBox"
+                                IsReadOnly="True"
+                                AcceptsReturn="True"
+                                TextWrapping="NoWrap"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                FontFamily="Consolas, Courier New"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        </ScrollViewer>
+                    </Border>
+                </StackPanel>
             </StackPanel>
 
-            <!-- Result -->
-            <InfoBar 
-                x:Name="ResultInfoBar"
-                IsOpen="False"
-                IsClosable="True" />
+            <!-- Result - Fixed height container -->
+            <Grid MinHeight="52">
+                <InfoBar 
+                    x:Name="ResultInfoBar"
+                    IsOpen="False"
+                    IsClosable="True" />
+            </Grid>
 
-            <!-- FFmpeg Status -->
-            <InfoBar 
-                x:Name="FFmpegStatusBar"
-                IsOpen="False"
-                IsClosable="False"
-                Severity="Error"
-                Title="FFmpeg Not Found"
-                Message="FFmpeg is required for audio extraction. Please install FFmpeg and ensure it's in your system PATH." />
+            <!-- FFmpeg Status - Fixed height container -->
+            <Grid MinHeight="52">
+                <InfoBar 
+                    x:Name="FFmpegStatusBar"
+                    IsOpen="False"
+                    IsClosable="False"
+                    Severity="Error"
+                    Title="FFmpeg Not Found"
+                    Message="FFmpeg is required for audio extraction. Please install FFmpeg and ensure it's in your system PATH." />
+            </Grid>
 
         </StackPanel>
     </ScrollViewer>

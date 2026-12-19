@@ -1,9 +1,13 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AudioExtractor.Models;
 
 namespace AudioExtractor.Services;
+
+public record AudioProgressUpdate(double Percent, string TimeProcessed, string Speed, string EtaText);
 
 public class FFmpegService
 {
@@ -76,7 +80,8 @@ public class FFmpegService
         string outputFilePath,
         AudioFormat format,
         int audioTrackIndex,
-        IProgress<string> progress,
+        IProgress<string> logProgress,
+        IProgress<AudioProgressUpdate>? percentProgress,
         CancellationToken cancellationToken)
     {
         return Task.Run(async () =>
@@ -84,18 +89,31 @@ public class FFmpegService
             Process? process = null;
             try
             {
+                // First, get the duration of the video
+                double totalDurationSeconds = 0;
+                try
+                {
+                    var durationInfo = await GetVideoDurationAsync(videoFilePath, cancellationToken);
+                    totalDurationSeconds = durationInfo;
+                    logProgress.Report($"Video duration: {FormatDuration(totalDurationSeconds)}");
+                }
+                catch
+                {
+                    logProgress.Report("Could not determine video duration - progress will be indeterminate");
+                }
+
                 // Preserve original accented filename inside UTF-8 container/stream metadata
                 var originalStem = Path.GetFileNameWithoutExtension(videoFilePath).Replace("\"", "\\\"");
 
-                var args = $"-nostdin -y -err_detect ignore_err -i \"{videoFilePath}\" " +
+                var args = $"-nostdin -y -err_detect ignore_err -progress pipe:1 -i \"{videoFilePath}\" " +
                            $"-map 0:a:{audioTrackIndex} " +
                            $"{format.FFmpegArgs} " +
                            $"-metadata title=\"{originalStem}\" " +
                            $"-metadata:s:a:0 title=\"{originalStem}\" " +
                            $"\"{outputFilePath}\"";
 
-                progress.Report($"Starting extraction: {format.Name} format");
-                progress.Report($"Command: ffmpeg {args}");
+                logProgress.Report($"Starting extraction: {format.Name} format");
+                logProgress.Report($"Extracting audio track #{audioTrackIndex}...");
 
                 var startInfo = new ProcessStartInfo
                 {
@@ -112,23 +130,58 @@ public class FFmpegService
                     return (false, "Failed to start ffmpeg");
 
                 var errorOutput = new StringBuilder();
+                double currentPercent = 0;
+                string currentSpeed = "";
+                string currentTime = "";
+                var lastReport = DateTime.MinValue;
 
+                // Parse progress from stdout (using -progress pipe:1)
+                var stdoutTask = Task.Run(async () =>
+                {
+                    while (true)
+                    {
+                        var line = await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                        if (line == null) break;
+
+                        if (line.StartsWith("out_time_us=") && totalDurationSeconds > 0)
+                        {
+                            if (long.TryParse(line.AsSpan("out_time_us=".Length), out var outUs))
+                            {
+                                double currentSeconds = outUs / 1_000_000.0;
+                                currentPercent = Math.Clamp((currentSeconds / totalDurationSeconds) * 100.0, 0, 100);
+                                currentTime = FormatDuration(currentSeconds);
+                            }
+                        }
+                        else if (line.StartsWith("speed="))
+                        {
+                            currentSpeed = line.Substring("speed=".Length).Trim();
+                        }
+                        else if (line.StartsWith("progress="))
+                        {
+                            var now = DateTime.UtcNow;
+                            if ((now - lastReport).TotalMilliseconds >= 250 || line == "progress=end")
+                            {
+                                lastReport = now;
+                                string eta = ComputeEta(totalDurationSeconds, currentPercent, currentSpeed);
+                                percentProgress?.Report(new AudioProgressUpdate(currentPercent, currentTime, currentSpeed, eta));
+                            }
+                        }
+                    }
+                }, CancellationToken.None);
+
+                // Capture stderr for error messages
                 var stderrTask = Task.Run(async () =>
                 {
                     while (true)
                     {
                         var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
                         if (line == null) break;
-
                         errorOutput.AppendLine(line);
-                        if (line.Contains("time="))
-                        {
-                            progress.Report(line.Trim());
-                        }
                     }
                 }, CancellationToken.None);
 
                 await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                await stdoutTask.ConfigureAwait(false);
                 await stderrTask.ConfigureAwait(false);
 
                 if (cancellationToken.IsCancellationRequested)
@@ -144,7 +197,8 @@ public class FFmpegService
                 }
 
                 var fileSizeMB = new FileInfo(outputFilePath).Length / 1024.0 / 1024.0;
-                progress.Report($"✅ Extraction complete! File size: {fileSizeMB:F2} MB");
+                logProgress.Report($"✅ Extraction complete! File size: {fileSizeMB:F2} MB");
+                percentProgress?.Report(new AudioProgressUpdate(100, FormatDuration(totalDurationSeconds), currentSpeed, "Complete"));
                 return (true, $"Successfully extracted to: {outputFilePath}");
             }
             catch (OperationCanceledException)
@@ -162,6 +216,63 @@ public class FFmpegService
                 process?.Dispose();
             }
         }, CancellationToken.None);
+    }
+
+    private async Task<double> GetVideoDurationAsync(string videoFilePath, CancellationToken cancellationToken)
+    {
+        var args = $"-v quiet -print_format json -show_format \"{videoFilePath}\"";
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = FFprobeExe,
+            Arguments = args,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+
+        using var process = Process.Start(startInfo) ?? throw new Exception("Failed to start ffprobe");
+        var output = await process.StandardOutput.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+
+        if (process.ExitCode != 0)
+            throw new Exception("ffprobe failed");
+
+        using var doc = JsonDocument.Parse(output);
+        if (doc.RootElement.TryGetProperty("format", out var format) &&
+            format.TryGetProperty("duration", out var durationProp) &&
+            double.TryParse(durationProp.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var duration))
+        {
+            return duration;
+        }
+
+        throw new Exception("Could not parse duration");
+    }
+
+    private static string FormatDuration(double seconds)
+    {
+        var ts = TimeSpan.FromSeconds(seconds);
+        if (ts.TotalHours >= 1)
+            return $"{(int)ts.TotalHours}:{ts.Minutes:D2}:{ts.Seconds:D2}";
+        else
+            return $"{ts.Minutes}:{ts.Seconds:D2}";
+    }
+
+    private static string ComputeEta(double totalSec, double pct, string speedStr)
+    {
+        if (totalSec <= 0 || pct <= 0.5 || string.IsNullOrEmpty(speedStr))
+            return "Calculating ETA...";
+
+        if (!double.TryParse(speedStr.TrimEnd('x', ' '), NumberStyles.Any, CultureInfo.InvariantCulture, out var speed) || speed <= 0.01)
+            return "Calculating ETA...";
+
+        double remainingVideoSec = totalSec * (100.0 - pct) / 100.0;
+        var eta = TimeSpan.FromSeconds(remainingVideoSec / speed);
+
+        return eta.TotalHours >= 1
+            ? $"~{(int)eta.TotalHours}h {eta.Minutes}m left"
+            : $"~{eta.Minutes}m {eta.Seconds:D2}s left";
     }
 
     public static Task<bool> CheckFFmpegAvailableAsync()

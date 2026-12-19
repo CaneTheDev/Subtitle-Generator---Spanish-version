@@ -300,20 +300,35 @@ public sealed partial class MainPage : Page
             var failCount = 0;
             var totalFiles = _selectedVideoPaths.Count;
 
-            // Create progress reporter
-            IProgress<string> progress = new Progress<string>(message =>
+            // Create progress reporters
+            IProgress<string> logProgress = new Progress<string>(message =>
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     ProgressTextBox.Text += message + Environment.NewLine;
-                    
-                    // Auto-scroll to bottom
-                    var scrollViewer = FindScrollViewer(ProgressTextBox);
-                    scrollViewer?.ChangeView(null, scrollViewer.ScrollableHeight, null);
+                    ProgressScrollViewer.ChangeView(null, ProgressScrollViewer.ScrollableHeight, null, false);
                 });
             });
 
-            progress.Report($"=== Starting batch extraction of {totalFiles} files ===\n");
+            IProgress<AudioProgressUpdate> percentProgress = new Progress<AudioProgressUpdate>(update =>
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (update.Percent > 0)
+                    {
+                        ExtractionProgressBar.IsIndeterminate = false;
+                        ExtractionProgressBar.Value = update.Percent;
+                        
+                        string progressText = $"{update.Percent:F1}% • {update.TimeProcessed}";
+                        if (!string.IsNullOrEmpty(update.Speed))
+                            progressText += $" • {update.Speed} • {update.EtaText}";
+                        
+                        ProgressStatusText.Text = progressText;
+                    }
+                });
+            });
+
+            logProgress.Report($"=== Starting batch extraction of {totalFiles} files ===\n");
 
             // Process each file
             for (int i = 0; i < _selectedVideoPaths.Count; i++)
@@ -326,7 +341,7 @@ public sealed partial class MainPage : Page
                 var fileNameWithoutExt = GetBaseFileName(videoPath);
                 var outputPath = Path.Combine(directory, $"{fileNameWithoutExt}{_selectedFormat.Extension}");
 
-                progress.Report($"\n[{i + 1}/{totalFiles}] Processing: {Path.GetFileName(videoPath)}");
+                logProgress.Report($"\n[{i + 1}/{totalFiles}] Processing: {Path.GetFileName(videoPath)}");
 
                 try
                 {
@@ -336,30 +351,31 @@ public sealed partial class MainPage : Page
                         outputPath,
                         _selectedFormat,
                         0, // Always use first audio track in batch mode
-                        progress,
+                        logProgress,
+                        percentProgress,
                         _cancellationTokenSource.Token);
 
                     if (success)
                     {
                         successCount++;
-                        progress.Report($"✅ Success: {Path.GetFileName(outputPath)}");
+                        logProgress.Report($"✅ Success: {Path.GetFileName(outputPath)}");
                     }
                     else
                     {
                         failCount++;
-                        progress.Report($"❌ Failed: {message}");
+                        logProgress.Report($"❌ Failed: {message}");
                     }
                 }
                 catch (Exception ex)
                 {
                     failCount++;
-                    progress.Report($"❌ Error: {ex.Message}");
+                    logProgress.Report($"❌ Error: {ex.Message}");
                 }
             }
 
-            progress.Report($"\n=== Batch extraction complete ===");
-            progress.Report($"✅ Successful: {successCount}");
-            progress.Report($"❌ Failed: {failCount}");
+            logProgress.Report($"\n=== Batch extraction complete ===");
+            logProgress.Report($"✅ Successful: {successCount}");
+            logProgress.Report($"❌ Failed: {failCount}");
 
             // Show result
             ResultInfoBar.IsOpen = true;
@@ -427,8 +443,10 @@ public sealed partial class MainPage : Page
             // Prepare UI
             ExtractButton.IsEnabled = false;
             ExtractionProgressBar.Visibility = Visibility.Visible;
+            ExtractionProgressBar.IsIndeterminate = true;
             ProgressScrollViewer.Visibility = Visibility.Visible;
             ProgressTextBox.Text = "";
+            ProgressStatusText.Text = "Initializing...";
             ResultInfoBar.IsOpen = false;
 
             // Get selected track index
@@ -441,16 +459,31 @@ public sealed partial class MainPage : Page
             // Create cancellation token
             _cancellationTokenSource = new CancellationTokenSource();
 
-            // Create progress reporter
-            IProgress<string> progress = new Progress<string>(message =>
+            // Create progress reporters
+            IProgress<string> logProgress = new Progress<string>(message =>
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     ProgressTextBox.Text += message + Environment.NewLine;
-                    
-                    // Auto-scroll to bottom
-                    var scrollViewer = FindScrollViewer(ProgressTextBox);
-                    scrollViewer?.ChangeView(null, scrollViewer.ScrollableHeight, null);
+                    ProgressScrollViewer.ChangeView(null, ProgressScrollViewer.ScrollableHeight, null, false);
+                });
+            });
+
+            IProgress<AudioProgressUpdate> percentProgress = new Progress<AudioProgressUpdate>(update =>
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (update.Percent > 0)
+                    {
+                        ExtractionProgressBar.IsIndeterminate = false;
+                        ExtractionProgressBar.Value = update.Percent;
+                        
+                        string progressText = $"{update.Percent:F1}% • {update.TimeProcessed}";
+                        if (!string.IsNullOrEmpty(update.Speed))
+                            progressText += $" • {update.Speed} • {update.EtaText}";
+                        
+                        ProgressStatusText.Text = progressText;
+                    }
                 });
             });
 
@@ -460,7 +493,8 @@ public sealed partial class MainPage : Page
                 OutputFilePathTextBox.Text,
                 _selectedFormat,
                 trackIndex,
-                progress,
+                logProgress,
+                percentProgress,
                 _cancellationTokenSource.Token);
 
             // Show result
@@ -497,6 +531,8 @@ public sealed partial class MainPage : Page
         {
             ExtractButton.IsEnabled = true;
             ExtractionProgressBar.Visibility = Visibility.Collapsed;
+            ExtractionProgressBar.IsIndeterminate = true;
+            ProgressStatusText.Text = "";
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
         }
@@ -508,20 +544,5 @@ public sealed partial class MainPage : Page
         FormatPanel.Visibility = Visibility.Collapsed;
         OutputPanel.Visibility = Visibility.Collapsed;
         ExtractPanel.Visibility = Visibility.Collapsed;
-    }
-
-    private static ScrollViewer? FindScrollViewer(DependencyObject obj)
-    {
-        for (int i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(obj); i++)
-        {
-            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(obj, i);
-            if (child is ScrollViewer scrollViewer)
-                return scrollViewer;
-            
-            var result = FindScrollViewer(child);
-            if (result != null)
-                return result;
-        }
-        return null;
     }
 }

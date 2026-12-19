@@ -28,13 +28,17 @@
                     <Button Content="Select Entire Folder..." Click="SelectFolderButton_Click" />
                     <Button Content="Clear Queue" Click="ClearButton_Click" />
                 </StackPanel>
-                <InfoBar x:Name="QueueInfoBar" IsOpen="False" IsClosable="False" Severity="Informational" />
+                <Grid MinHeight="52">
+                    <InfoBar x:Name="QueueInfoBar" IsOpen="False" IsClosable="False" Severity="Informational" />
+                </Grid>
             </StackPanel>
 
             <!-- 2. Optimization Preset -->
             <StackPanel Spacing="10">
                 <TextBlock Text="2. Compatibility &amp; Compression Preset" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
-                <InfoBar x:Name="HardwareInfoBar" IsOpen="True" IsClosable="False" Severity="Informational" Message="Checking Intel Quick Sync hardware support..." />
+                <Grid MinHeight="52">
+                    <InfoBar x:Name="HardwareInfoBar" IsOpen="True" IsClosable="False" Severity="Informational" Message="Checking Intel Quick Sync hardware support..." />
+                </Grid>
                 <RadioButtons x:Name="PresetRadioButtons" MaxColumns="1" SelectionChanged="PresetRadioButtons_SelectionChanged">
                     <RadioButtons.ItemTemplate>
                         <DataTemplate>
@@ -112,36 +116,55 @@
                         Grid.Column="1" />
                 </Grid>
                 
-                <!-- Current File Progress -->
-                <StackPanel x:Name="CurrentFilePanel" Spacing="8" Visibility="Collapsed">
+                <!-- Current File Progress - Fixed height to prevent layout shift -->
+                <StackPanel x:Name="CurrentFilePanel" Spacing="8" Visibility="Collapsed" MinHeight="80">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="CurrentFileText" FontWeight="SemiBold" Grid.Column="0" />
+                        <TextBlock x:Name="CurrentFileText" FontWeight="SemiBold" Grid.Column="0" TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="CurrentFilePercent" FontWeight="SemiBold" Grid.Column="1" />
                     </Grid>
-                    <ProgressBar x:Name="FileProgressBar" Minimum="0" Maximum="100" Value="0" />
+                    <ProgressBar x:Name="FileProgressBar" Minimum="0" Maximum="100" Value="0" Height="4" />
                     <TextBlock x:Name="CurrentFileStatus" 
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" 
-                               Style="{StaticResource CaptionTextBlockStyle}" />
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               MinHeight="20"
+                               TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 
-                <!-- Batch Summary -->
-                <StackPanel x:Name="BatchSummaryPanel" Spacing="4" Visibility="Collapsed">
-                    <TextBlock x:Name="BatchSummaryText" FontWeight="SemiBold" />
-                    <ProgressBar x:Name="BatchProgressBar" Minimum="0" Maximum="100" Value="0" />
+                <!-- Batch Summary - Fixed height to prevent layout shift -->
+                <StackPanel x:Name="BatchSummaryPanel" Spacing="4" Visibility="Collapsed" MinHeight="40">
+                    <TextBlock x:Name="BatchSummaryText" FontWeight="SemiBold" MinHeight="20" />
+                    <ProgressBar x:Name="BatchProgressBar" Minimum="0" Maximum="100" Value="0" Height="4" />
                 </StackPanel>
                 
-                <!-- Log Output -->
-                <TextBox
-                    x:Name="LogTextBox"
-                    Height="180"
-                    IsReadOnly="True"
-                    AcceptsReturn="True"
-                    TextWrapping="Wrap"
-                    ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                <!-- Log Output - Always reserve space with fixed height -->
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Process Log:" FontWeight="SemiBold" Style="{StaticResource CaptionTextBlockStyle}" />
+                    <Border 
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        Height="200">
+                        <ScrollViewer
+                            x:Name="LogScrollViewer"
+                            Padding="12">
+                            <TextBox
+                                x:Name="LogTextBox"
+                                IsReadOnly="True"
+                                AcceptsReturn="True"
+                                TextWrapping="NoWrap"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                FontFamily="Consolas, Courier New"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        </ScrollViewer>
+                    </Border>
+                </StackPanel>
             </StackPanel>
             
         </StackPanel>

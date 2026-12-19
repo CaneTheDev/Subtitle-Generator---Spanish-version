@@ -278,5 +278,8 @@ public sealed partial class VideoOptimizerPage : Page
     private void AppendLog(string line)
     {
         LogTextBox.Text += line + Environment.NewLine;
+        
+        // Auto-scroll to bottom
+        LogScrollViewer.ChangeView(null, LogScrollViewer.ScrollableHeight, null, false);
     }
 }

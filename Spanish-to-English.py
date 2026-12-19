@@ -1,9 +1,24 @@
-# CELL 1: Verify T4 GPUs, Setup Prebuilt llama-server (CUDA), & Download Qwen4-35B-A3B
-# ------------------------------------------------------------------------------------
+# CELL 1: Verify T4 GPUs, Load HF_TOKEN, Setup llama-server (CUDA), & Download Qwen4-35B-A3B
+# ---------------------------------------------------------------------------------------------
 
 import os
 os.environ["PYTHONUNBUFFERED"] = "1"
 os.environ["HF_HUB_DISABLE_XET"] = "1"
+
+# ▼▼▼ PASTE YOUR HUGGING FACE TOKEN HERE (from https://huggingface.co/settings/tokens) ▼▼▼
+HF_TOKEN = ""  # e.g. "hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+# ▲▲▲ Leave blank if using Kaggle Add-ons > Secrets (HF_TOKEN) ▲▲▲
+
+if HF_TOKEN.strip():
+    os.environ["HF_TOKEN"] = HF_TOKEN.strip()
+else:
+    try:
+        from kaggle_secrets import UserSecretsClient
+        secret_tok = UserSecretsClient().get_secret("HF_TOKEN")
+        if secret_tok:
+            os.environ["HF_TOKEN"] = secret_tok.strip()
+    except Exception:
+        pass
 
 import sys
 import shutil
@@ -58,11 +73,11 @@ def find_srt_files():
     if not root.exists():
         candidates = [p for p in Path("/kaggle/input").iterdir() if p.is_dir()] if Path("/kaggle/input").exists() else []
         for c in candidates:
-            srts = sorted(c.rglob("*.srt"))
+            srts = sorted(p for p in c.rglob("*.srt") if not p.name.lower().endswith(".en.srt"))
             if srts:
                 return srts, c
         return [], root
-    return sorted(root.rglob("*.srt")), root
+    return sorted(p for p in root.rglob("*.srt") if not p.name.lower().endswith(".en.srt")), root
 
 
 def flatten_binaries(extract_dir: Path, target_dir: Path):
@@ -162,15 +177,37 @@ def setup_llama_server() -> str:
 
 
 def setup_qwen4_model() -> str:
+    # 1) If you ever attach Qwen4 UD-IQ4_XS natively as a private Kaggle Dataset/Model, load it in 0s
+    local_ggufs = sorted(Path("/kaggle/input").rglob("*UD-IQ4_XS*.gguf")) if Path("/kaggle/input").exists() else []
+    if local_ggufs:
+        Path(MODEL_DIR).mkdir(parents=True, exist_ok=True)
+        for g in local_ggufs:
+            link_path = Path(MODEL_DIR) / g.name
+            if not link_path.exists():
+                os.symlink(g, link_path)
+        first_shard = [g for g in local_ggufs if "00001-of-" in g.name]
+        chosen = str(first_shard[0] if first_shard else local_ggufs[0])
+        logger.info(f"✓ Found Qwen4 natively in /kaggle/input: {chosen}")
+        return chosen
+
+    # 2) Otherwise download via Hugging Face (authenticated if HF_TOKEN is set)
+    active_token = os.environ.get("HF_TOKEN") or None
+    logger.info(f"HF authentication: {'ENABLED (faster speeds)' if active_token else 'OFF (unauthenticated)'}")
+
     repo_id = "unsloth/Qwen4-35B-A3B-GGUF"
     logger.info(f"Locating UD-IQ4_XS GGUF in {repo_id}...")
-    files = HfApi().list_repo_files(repo_id)
+    files = HfApi(token=active_token).list_repo_files(repo_id)
     iq4_files = [f for f in files if "UD-IQ4_XS" in f and f.endswith(".gguf") and "mmproj" not in f.lower()]
     if not iq4_files:
         raise FileNotFoundError("Could not find UD-IQ4_XS GGUF files.")
 
-    logger.info(f"Downloading {len(iq4_files)} model file(s) directly to {MODEL_DIR} (~31.5 GB)...")
-    snapshot_download(repo_id=repo_id, allow_patterns=iq4_files, local_dir=MODEL_DIR)
+    logger.info(f"Downloading {len(iq4_files)} model file(s) directly to {MODEL_DIR} (~32.0 GB)...")
+    snapshot_download(
+        repo_id=repo_id,
+        allow_patterns=iq4_files,
+        local_dir=MODEL_DIR,
+        token=active_token,
+    )
 
     ggufs = sorted(Path(MODEL_DIR).rglob("*.gguf"))
     first_shard = [g for g in ggufs if "00001-of-" in g.name]
@@ -209,9 +246,7 @@ if __name__ == "__main__":
 
 
 
-
-
-        # CELL 2: Holistic Parallel Qwen4-35B-A3B Translation (--parallel 2)
+# CELL 2: Holistic Parallel Qwen4-35B-A3B Translation (--parallel 2)
 # ------------------------------------------------------------------
 
 import os
@@ -238,6 +273,12 @@ USE_EN_SUFFIX = True
 
 # Optional: 1 sentence describing the show/characters for sharper context & names
 SHOW_CONTEXT = ""  # e.g. "Show: Mexican drama 'La fuerza del destino' (characters: Iván, Lucrecia, Juan Jaime, Maripaz, Saúl, Doña Carlota)."
+
+# Words that are identical in Spanish and English (should never trigger retry)
+UNIVERSAL_WORDS = {
+    "no", "oh", "ah", "eh", "ha", "uh", "um", "hm", "hmm", "ok", "okay",
+    "wow", "hey", "shh", "mm", "mmm", "ay", "oy", "ja", "hi", "bye"
+}
 
 Path(OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
 
@@ -301,11 +342,12 @@ def parse_srt(path: Path):
 def call_qwen4(messages, max_tokens=2048):
     payload = {
         "messages": messages,
-        "temperature": 0.3,        # Crisp [ID] adherence + natural phrasing
+        "temperature": 0.3,
         "top_p": 0.85,
         "top_k": 20,
-        "presence_penalty": 0.2,   # Low enough not to suppress '[' and ']' ID tags
+        "presence_penalty": 0.2,
         "max_tokens": max_tokens,
+        "chat_template_kwargs": {"enable_thinking": False},
     }
     session = get_session()
     last_err = None
@@ -314,7 +356,10 @@ def call_qwen4(messages, max_tokens=2048):
             r = session.post("http://127.0.0.1:8080/v1/chat/completions", json=payload, timeout=240)
             r.raise_for_status()
             msg = r.json()["choices"][0]["message"]["content"] or ""
-            return re.sub(r"<think>.*?</think>", "", msg, flags=re.DOTALL).strip()
+            msg = re.sub(r"<think>.*?</think>", "", msg, flags=re.DOTALL)
+            if "</think>" in msg:
+                msg = msg.split("</think>")[-1]
+            return msg.strip()
         except Exception as e:
             last_err = e
             if attempt == 0:
@@ -324,12 +369,41 @@ def call_qwen4(messages, max_tokens=2048):
 
 def parse_numbered_output(output: str, expected_ids: set[str]) -> dict[str, str]:
     parsed = dict(re.findall(r"^\s*\[(\d+)\]\s*(.+)", output, flags=re.MULTILINE))
-    # Fallback: catch minor bracket slips like "745: Text" or "745) Text" ONLY if ID is expected
     if len(parsed) < len(expected_ids):
         for m_id, m_text in re.findall(r"^\s*(\d+)[:.)]\s+(.+)", output, flags=re.MULTILINE):
             if m_id in expected_ids and m_id not in parsed:
                 parsed[m_id] = m_text
     return parsed
+
+
+def is_universal_line(text: str) -> bool:
+    """True if every word is identical in English/Spanish (e.g., 'No, no, no.' or 'Oh, oh, oh.')."""
+    words = re.findall(r"[a-záéíóúüñ]+", text.lower())
+    return bool(words) and all(w in UNIVERSAL_WORDS for w in words)
+
+
+def looks_like_chatter(text: str, orig_text: str) -> bool:
+    """Reject LLM meta-commentary so essays can never leak into .srt files."""
+    low = text.lower()
+    bad_phrases = (
+        "the user provided",
+        "already in english",
+        "already english",
+        "same in both languages",
+        "here's the translation",
+        "here is the translation",
+        "could you share",
+        "more context",
+        "**output:**",
+        "translation is direct",
+    )
+    if any(p in low for p in bad_phrases):
+        return True
+    if "\n\n" in text:
+        return True
+    if len(text) > max(160, len(orig_text) * 4):
+        return True
+    return False
 
 
 def translate_batch(cues_batch, prev_tail=None):
@@ -351,7 +425,7 @@ def translate_batch(cues_batch, prev_tail=None):
         "RULES:\n"
         "1. Keep the EXACT [ID] prefix at the start of every line—never merge, skip, or reorder lines.\n"
         "2. Translate ALL Spanish dialogue, including short exclamations ('¿Qué?' -> 'What?', '¡Sí!' -> 'Yes!').\n"
-        "3. Keep character names unchanged.\n"
+        "3. Keep character names and universal exclamations ('No, no, no', 'Oh, oh') unchanged.\n"
         "4. Output ONLY the translated numbered lines, nothing else."
     )
     if SHOW_CONTEXT:
@@ -368,26 +442,34 @@ def translate_batch(cues_batch, prev_tail=None):
     to_retry = [
         item for item in cues_batch
         if item[0] not in parsed
-        or (item[2].strip().lower() == parsed[item[0]].strip().lower() and len(item[2].split()) >= 3)
+        or (
+            item[2].strip().lower() == parsed[item[0]].strip().lower()
+            and len(item[2].split()) >= 3
+            and not is_universal_line(item[2])
+        )
     ]
 
     if to_retry:
         logger.warning(f"  ↻ Retrying {len(to_retry)}/{len(cues_batch)} missed/echoed line(s)...")
         for m_idx, _, m_text in to_retry:
-            single_out = call_qwen4([
+            single_raw = call_qwen4([
                 {
                     "role": "system",
                     "content": (
-                        "Translate this Spanish TV subtitle line into natural spoken English. "
-                        "If it contains a speech-to-text typo, infer the intended meaning. "
-                        "Output ONLY the English translation."
+                        "You are a silent Spanish-to-English subtitle translator. "
+                        "Reply with ONLY: [ID] <English translation>. "
+                        "NEVER explain, comment, or ask questions. If the line is already valid English "
+                        "or a name/interjection, repeat it unchanged after [ID]."
                     ),
                 },
-                {"role": "user", "content": m_text},
-            ], max_tokens=256)
-            single_out = single_out.strip().strip('"').strip()
-            if single_out:
-                parsed[m_idx] = single_out
+                {"role": "user", "content": f"[{m_idx}] {m_text}"},
+            ], max_tokens=120)
+
+            single_parsed = parse_numbered_output(single_raw, {m_idx})
+            candidate = single_parsed.get(m_idx, single_raw).strip().strip('"').strip()
+
+            if candidate and not looks_like_chatter(candidate, m_text):
+                parsed[m_idx] = candidate
 
     return [(idx, ts, parsed.get(idx, orig)) for idx, ts, orig in cues_batch]
 
